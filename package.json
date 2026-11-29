@@ -1,0 +1,31 @@
+{
+  "name": "koda-pet",
+  "version": "1.0.0",
+  "description": "One-line embeddable web desktop pet: a WebGL whale-maid who walks, gets dragged and throws tantrums at the bottom of your page. Engine forked from Pal-AI-Lab/Coopanion (AGPL-3.0).",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "npm run build:js && node build.mjs",
+    "build:js": "esbuild src/widget.js --bundle --format=esm --target=es2020 --charset=utf8 --legal-comments=inline --outfile=build-engine.tmp.js",
+    "prepublishOnly": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Koda987/koda-pet.git"
+  },
+  "keywords": [
+    "pet",
+    "desktop-pet",
+    "widget",
+    "live2d",
+    "webgl",
+    "whale",
+    "mascot"
+  ],
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}

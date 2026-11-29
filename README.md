@@ -1,0 +1,110 @@
+# Koda Pet
+
+一行代码,给任何网页加上一只会在页面底部散步的鲸鱼女仆——可摸头(蹭一蹭冒爱心)、按住拖拽、甩出去翻滚落地、双击换装。WebGL 渲染,行为引擎魔改自开源项目 [Coopanion](https://github.com/Pal-AI-Lab/Coopanion)。
+
+## 接入
+
+```html
+<script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"></script>
+```
+
+放 `</body>` 前即可。就这样——舞台 DOM、样式、引擎、贴图全部自动按需加载,初始只拉取当前装扮约 2MB 贴图。
+
+### 可选配置(同名 `data-*` 属性)
+
+| 属性 | 默认 | 说明 |
+| --- | --- | --- |
+| `data-outfit` | `deepseek-maid` | 初始装扮,`<配色>-<服装>`。配色:`deepseek` `chatgpt` `claude` `gemini` `harness` `kimi` `minimax` `qwen`;服装:`maid`(女仆装)`cape`(冬装)`crew`(麦香鱼) |
+| `data-scale` | `1` | 整体缩放旋钮(大屏/窄屏另有自适应) |
+| `data-z` | `9999` | 舞台 z-index(不要开到 2147483647,会压住页面弹窗) |
+| `data-tools` | `dress,dance,chat,settings` | 悬停按钮组。`dress` 换装(桌面开衣柜面板,窄屏/触屏是头顶轮盘)、`dance` 跳个舞、`chat` 聊聊天、`settings` 设置;逗号分隔可任选,空串关闭按钮组 |
+| `data-persona` | (内置默认) | 聊天人设:指向你自己写的 .md 文件(相对页面地址),内容原样进 system 提示词。表情/动作不用你写——组件自动追加「表演协议」 |
+
+示例:
+
+```html
+<script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"
+        data-outfit="claude-cape" data-persona="./my-pet.md"></script>
+```
+
+> 发布提示:上面示例用了 `@1` 浮动版本;jsDelivr 对范围版本有最长 12 小时缓存。若希望更新立刻生效,把版本固定到确切小版本号,如 `koda-pet@1.0.0`。
+
+### 交互
+
+- **按钮组**:光标移到她身边自动亮出(0.8s 不动收起,触屏点她一下亮出)
+  - **换装**:桌面打开衣柜面板(8 套配色 × 3 套服装,预览图选择);窄屏/触屏在她头顶亮出轮盘,拨动选择、停 300ms 自动穿上、点一下立即穿
+  - **跳个舞**:来一段舞步
+  - **聊聊天**:头顶弹打字气泡,和访客对话(见下)
+  - **设置**:填 LLM 提供商与 API Key(见下)
+- **摸头**:光标在她身上蹭一会儿,冒爱心;配好 Key 后轻点她,她还会回你一句(冷却 15s)
+- **拖拽**:按住拖走,松手有惯性,甩出去会翻滚落地(摔晕了会转圈圈)
+- **双击**:循环换装(maid → cape → crew,保持配色)
+- 她只对点在自己身上的指针事件接手(引擎命中测试),宿主页面的点击、悬停、链接零影响
+
+### 聊天与人设
+
+- **访客自填 Key**:第一次点「聊聊天」会引导打开设置,选提供商(DeepSeek / OpenAI / Anthropic / Gemini / 千问 / Kimi / MiniMax / 智谱 / 自定义)、填 API Key。Key **只存访客自己浏览器的 localStorage**,请求从访客浏览器**直连所选提供商**,不经过站主或组件作者的任何服务器。
+- **站长写人设**:在网站目录下放一个 .md(参考 `docs/persona.example.md`),写清角色名、性格、站点背景,然后用 `data-persona="./my-pet.md"` 指向它。内容会原样进入 system 提示词;组件会自动追加一份「表演协议」,教模型用 `【开心】` `<点头>` 这类标记驱动她的表情与动作——你只管写人设,不用学标记语法。
+- 不提供 `data-persona` 时使用内置的通用小鲸鱼人设,聊天开箱即用。
+- 对话历史只存内存(16 条),刷新即清;单击页面上的说话药丸可立即收起。
+
+### 独白(live2d-widget 的 waifu-tips 同款)
+
+她会在合适的时机自己说话,全部本地触发、不需要 API Key:
+
+- **时段问候**:登场后按访客本地时间说一句(清晨/上午/中午/下午/晚上/深夜)
+- **空闲闲聊**:没有互动时每 45~90 秒说一句,页面切到后台自动闭嘴
+- **事件反应**:被摸头、被拎起、被甩出去、摔晕、被轻点,各有台词(25s 冷却);轻点在配好 Key 后会升级为 LLM 回应
+
+想换成自己的台词,放一个 JSON(`docs/lines.example.json` 有完整格式),用 `data-lines="./my-lines.json"` 指向它——数组会与内置台词**合并**,你只需写想追加的句子。live2d 那种「CSS 选择器触发」的提示依赖具体站点结构,公共组件不带;想挂页面元素,可以在自己的 JS 里调 `window.KodaPet.say(text)`。
+
+### 自动跳过的场合
+
+- 访客系统开了"减弱动态效果"(`prefers-reduced-motion`)
+- 浏览器不支持 WebGL
+
+这两种情况下不注入任何 DOM、不发任何请求,页面完全如常。
+
+### 手动初始化
+
+不想自动启动的话,给 script 标签加 `data-manual` 并自行调用(或需要传更复杂的配置):
+
+```html
+<script src="…/dist/autoload.js"></script>
+<script>
+  window.KodaPet.init({ base: 'https://fastly.jsdelivr.net/npm/koda-pet@1/dist/', outfit: 'kimi-maid', scale: 1.2 });
+</script>
+```
+
+`window.KodaPet` 还暴露 `ctl`(引擎控制器,见 Coopanion 的 kit API)与 `setOutfit(id)`(运行时换装)。
+
+> 原站工具栏里的「切换风格」「点个赞」为什么不在:换肤走的是作品集自己的换肤按钮、点赞连的是作品集的点赞后端——这些是站点专属件,不属于公共组件。想要的话,宿主页面可以用 `KodaPet.init()` 的返回值与 `ctl` 自行扩展。
+
+## 自托管
+
+不想依赖 jsDelivr 的话,把 `dist/` 整个目录放到自己的静态服务器,再引入你的地址即可(资源相对 `autoload.js` 所在目录寻址):
+
+```html
+<script src="https://your.example.com/pet/autoload.js"></script>
+```
+
+注意:WebGL 贴图走 `fetch` + `createImageBitmap`,服务器需要带 CORS 头(`Access-Control-Allow-Origin`),jsDelivr 全站默认带。
+
+## 开发
+
+```bash
+npm install
+npm run build     # esbuild 打包引擎 + 拷贝资源 → dist/
+```
+
+引擎与贴图自带于本仓库(`vendor/` 与 `assets/whale/`),完全独立,不依赖任何其他项目。
+
+## 授权
+
+**代码**(引擎 bundle、autoload、胶水层):AGPL-3.0-or-later,源自 [Pal-AI-Lab/Coopanion](https://github.com/Pal-AI-Lab/Coopanion)(其 `kit/` 与 `whale/figure.js` 为 AGPL-3.0),本包按同许可证分发。
+
+**第三方声明**(照录上游 THIRD_PARTY_NOTICES 姿态):
+
+- 鲸鱼贴图(`dist/assets/whale/` 下所有 png)**不在本包的 AGPL 授权范围内**,它们随本包分发:角色原设是「溟月」(作者 **上善无形**),DeepSeek 女仆装二创参考 ZipZipPipe,贴图由图像模型按参考图生成后拆件。
+- 部分配色的围裙上印有 DeepSeek、OpenAI、Anthropic、Google、阿里云、月之暗面、MiniMax 等公司的商标图形。这些商标归各公司所有,仅用于标明配色对应哪一家,与这些公司**无关联、不代表其认可**。
+- 想在别处使用这些美术资源,请自行确认原设与各家标志的权利。

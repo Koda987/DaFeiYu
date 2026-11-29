@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第三方页面模拟 — Koda Pet 跨域嵌入测试</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 20px; color: #222; background: #f6f4ef; }
+  a { color: #06c; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<h1>某第三方的普通网页</h1>
+<p>本页只贴了一行 script(指向 127.0.0.1:8931 的「CDN」模拟),没有 Koda Pet 的任何本地文件。鲸鱼应自动从右侧跑进画面底部。</p>
+<div class="card">
+  <p><a href="#" id="lnk">一个普通链接——鲸鱼走过时点她,不应触发本链接</a></p>
+  <p id="clicks">链接被点次数:0</p>
+</div>
+<div class="card"><p>页面底部留白给宠物散步。摸头冒爱心,按住拖拽,快速双击换装。</p></div>
+<script>
+  document.getElementById('lnk').addEventListener('click', () => {
+    const el = document.getElementById('clicks');
+    el.textContent = `链接被点次数:${Number(el.textContent.match(/\d+/)[0]) + 1}`;
+  });
+</script>
+<script src="http://127.0.0.1:8931/dist/autoload.js" data-outfit="deepseek-maid" data-persona="./persona.md"></script>
+</body>
+</html>
