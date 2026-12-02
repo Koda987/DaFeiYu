@@ -4,6 +4,14 @@
 
 ## 接入
 
+不用 npm,直接引用本仓库(jsDelivr 自动镜像 GitHub 文件):
+
+```html
+<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/autoload.js"></script>
+```
+
+发布到 npm 后,也可以用 npm 路径(两者效果相同):
+
 ```html
 <script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"></script>
 ```
@@ -23,11 +31,11 @@
 示例:
 
 ```html
-<script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"
+<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/autoload.js"
         data-outfit="claude-cape" data-persona="./my-pet.md"></script>
 ```
 
-> 发布提示:上面示例用了 `@1` 浮动版本;jsDelivr 对范围版本有最长 12 小时缓存。若希望更新立刻生效,把版本固定到确切小版本号,如 `koda-pet@1.0.0`。
+> 缓存提示:`@main` 这类分支引用,jsDelivr 有最长 12 小时缓存。更新代码后想立刻生效,打一个 git tag(如 `v1.0.0`)并把地址改成 `@v1.0.0`;npm 路径同理(`@1` → 确切版本号)。
 
 ### 交互
 
@@ -72,7 +80,7 @@
 ```html
 <script src="…/dist/autoload.js"></script>
 <script>
-  window.KodaPet.init({ base: 'https://fastly.jsdelivr.net/npm/koda-pet@1/dist/', outfit: 'kimi-maid', scale: 1.2 });
+  window.KodaPet.init({ base: 'https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/', outfit: 'kimi-maid', scale: 1.2 });
 </script>
 ```
 
