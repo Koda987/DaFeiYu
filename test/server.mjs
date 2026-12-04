@@ -37,10 +37,13 @@ const serve = (root, cors) => createServer((req, res) => {
     req.on('end', () => {
       const headers = { 'Content-Type': 'application/json; charset=utf-8' };
       if (cors) headers['Access-Control-Allow-Origin'] = '*';
+      let sys = '';
+      try { sys = JSON.parse(body).messages?.[0]?.content || ''; } catch {}
+      const reply = sys.includes('猫娘')
+        ? '【开心】喵~我是哈基米,这只页面的猫娘。<点头>很高兴见到你!'
+        : '【开心】你好呀!我是泡泡,这只页面的小鲸鱼女仆。<点头>很高兴见到你!';
       res.writeHead(200, headers);
-      res.end(JSON.stringify({
-        choices: [{ message: { content: '【开心】你好呀!我是泡泡,这只页面的小鲸鱼女仆。<点头>很高兴见到你!' } }],
-      }));
+      res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
     });
     return;
   }

@@ -8,10 +8,10 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// vendor/kit/rig.js?v=20261107-269
+// vendor/kit/rig.js
 var rig_exports = {};
 __export(rig_exports, {
-  createRig: () => createRig2
+  createRig: () => createRig
 });
 function shader(gl, type, src) {
   const s = gl.createShader(type);
@@ -20,7 +20,7 @@ function shader(gl, type, src) {
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
   return s;
 }
-function createRig2(canvas, model) {
+function createRig(canvas, model) {
   const attrs = { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true };
   const gl = canvas.getContext("webgl2", attrs) || canvas.getContext("webgl", attrs);
   if (!gl) throw new Error("webgl unavailable");
@@ -111,8 +111,6 @@ function createRig2(canvas, model) {
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
     lost = true;
-    const lc = gl.getExtension("WEBGL_lose_context");
-    if (lc) setTimeout(() => lc.restoreContext(), 400);
   });
   canvas.addEventListener("webglcontextrestored", () => {
     if (disposed) return;
@@ -222,7 +220,7 @@ function createRig2(canvas, model) {
 }
 var VS, FS;
 var init_rig = __esm({
-  "vendor/kit/rig.js?v=20261107-269"() {
+  "vendor/kit/rig.js"() {
     VS = `
 attribute vec2 aPos; attribute vec2 aUv;
 uniform vec4 uView; // x0, y0, 1/w, 1/h
@@ -249,6 +247,7 @@ void main() {
 });
 
 // vendor/kit/body.js
+init_rig();
 var f = (n) => Math.round(n * 10) / 10;
 var clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 var lerp = (a, b, k) => a + (b - a) * k;
@@ -394,7 +393,15 @@ var FACE_TONES = {
 var MOVING_MODES = /* @__PURE__ */ new Set(["drag", "air", "crouch", "land", "walk", "run", "dance"]);
 var ANCHORS = { gaze: [140, 117], tear: [166, 136], z: [196, 40], hearts: [90, 175, 34], bubble: [128, 0] };
 var EXTENT = [20, 12, 236, 256];
-var HITS = [[128, 128, 108]];
+var DEFAULT_HITS = [[128, 128, 108]];
+var DEFAULT_HALF_WIDTH = 104;
+var EDGE_INSET = 8;
+var boxAround = (a, b) => {
+  if (!b) return a;
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+var SCRUFF_Y = 36;
 function createPet(els, opts) {
   const { petG, shadowEl, fxG } = els;
   let custom = opts.figure;
@@ -408,6 +415,7 @@ function createPet(els, opts) {
   let skin = opts.skin || null;
   let hold = 0;
   const freeGround = opts.ground === "free";
+  const startFacing = opts.startFacing === -1 ? -1 : 1;
   const pet = {
     x: 260,
     fy: 0,
@@ -416,8 +424,8 @@ function createPet(els, opts) {
     targetY: 0,
     vx: 0,
     vy: 0,
-    facing: 1,
-    faceVis: 1,
+    facing: startFacing,
+    faceVis: startFacing,
     mode: "idle",
     modeT: 0,
     dur: 0,
@@ -490,8 +498,26 @@ function createPet(els, opts) {
   const P = [];
   const anchors = () => ({ ...ANCHORS, ...custom?.anchors });
   let A = anchors();
-  const minX = () => 104 * S + 8, maxX = () => W - 104 * S - 8;
-  const minY = () => Math.min(floorY, 250 * S + 8);
+  const figureExtent = () => custom?.extent ?? null;
+  const sideReach = (e = figureExtent(), face = pet.faceVis) => {
+    if (!e) return [DEFAULT_HALF_WIDTH, DEFAULT_HALF_WIDTH];
+    const scale = custom?.drawsPose ? 1 : face;
+    const a = (e[0] - 128) * scale, b = (e[2] - 128) * scale;
+    return [-Math.min(a, b), Math.max(a, b)];
+  };
+  const halfWidth = (e = figureExtent()) => Math.max(...sideReach(e, 1));
+  const minX = (face) => Math.min(W / 2, sideReach(void 0, face)[0] * S + EDGE_INSET);
+  const maxX = (face) => Math.max(W / 2, W - sideReach(void 0, face)[1] * S - EDGE_INSET);
+  const walkEnd = (x) => {
+    const face = !freeGround || Math.abs(x - pet.x) > 2 ? Math.sign(x - pet.x) || pet.facing : pet.facing;
+    return clamp(x, minX(face), maxX(face));
+  };
+  const bodyBox = () => figureExtent() ?? EXTENT;
+  const above = () => (256 - bodyBox()[1]) * S;
+  const under = () => (bodyBox()[3] - 256) * S;
+  const maxY = () => floorY - under();
+  const minY = () => Math.min(maxY(), above() + EDGE_INSET);
+  const clampY = (y) => clamp(y, minY(), maxY());
   const groundY = () => freeGround ? pet.gy : floorY;
   const at = () => ({ x: Math.round(pet.x), ...freeGround ? { y: Math.round(pet.gy) } : {} });
   const faceDef = (n) => FACES[n] ?? FACES[words[n]?.expression?.like] ?? FACES.neutral;
@@ -514,9 +540,7 @@ function createPet(els, opts) {
       }
     }
     pet.x = clamp(pet.x, minX(), maxX());
-    pet.target = clamp(pet.target, minX(), maxX());
-    pet.gy = freeGround ? clamp(pet.gy, minY(), floorY) : floorY;
-    pet.targetY = freeGround ? clamp(pet.targetY, minY(), floorY) : floorY;
+    pet.gy = freeGround ? clampY(pet.gy) : floorY;
     if (pet.mode !== "air" && pet.mode !== "drag") pet.fy = pet.gy;
   }
   function toStage(lx, ly) {
@@ -525,8 +549,21 @@ function createPet(els, opts) {
     const x = (lx - c.ax) * c.kx, y = (ly - c.ay) * c.ky, r = c.rot * Math.PI / 180;
     return { x: c.AX + x * Math.cos(r) - y * Math.sin(r), y: c.AY + x * Math.sin(r) + y * Math.cos(r) };
   }
+  function fromStage(p) {
+    const c = pet.xf;
+    if (!c) return { x: 128, y: 256 };
+    const x = p.x - c.AX, y = p.y - c.AY, r = -c.rot * Math.PI / 180;
+    return { x: c.ax + (x * Math.cos(r) - y * Math.sin(r)) / c.kx, y: c.ay + (x * Math.sin(r) + y * Math.cos(r)) / c.ky };
+  }
+  function stageBox(e) {
+    const x0 = e[0], y0 = e[1], x1 = e[2], y1 = e[3];
+    const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x2, y2]) => toStage(x2, y2));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
   function hits() {
-    return (custom?.hits ?? HITS).map(([x, y, r]) => ({ ...toStage(x, y), r: r * S }));
+    return (custom?.hits ?? DEFAULT_HITS).map(([x, y, r]) => ({ ...toStage(x, y), r: r * S }));
   }
   function hitPet(p) {
     return hits().some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r);
@@ -553,12 +590,12 @@ function createPet(els, opts) {
   const busy = () => pet.mode === "drag" || pet.mode === "air" || pet.mode === "crouch";
   function pickTarget(minDist) {
     for (let i = 0; i < 12; i++) {
-      const x = rnd(minX(), maxX());
+      const x = walkEnd(rnd(minX(-1), maxX(1)));
       if (Math.abs(x - pet.x) > minDist) return x;
     }
-    return pet.x - minX() > maxX() - pet.x ? minX() : maxX();
+    return pet.x - minX(-1) > maxX(1) - pet.x ? minX(-1) : maxX(1);
   }
-  const pickY = () => freeGround ? rnd(minY(), floorY) : pet.gy;
+  const pickY = () => freeGround ? rnd(minY(), maxY()) : pet.gy;
   function act(a) {
     if (busy()) return false;
     pet.expr = null;
@@ -573,7 +610,7 @@ function createPet(els, opts) {
         setMode("walk", { target: pickTarget(160), targetY: pickY() });
         break;
       case "run":
-        setMode("run", { target: pet.x < W / 2 ? maxX() - rnd(0, 30) : minX() + rnd(0, 30), targetY: pickY() });
+        setMode("run", { target: pet.x < W / 2 ? maxX(1) - rnd(0, 30) : minX(-1) + rnd(0, 30), targetY: pickY() });
         break;
       case "jump":
         setMode("crouch", { jumpV: 720, jumpVx: pet.facing * 40 });
@@ -710,16 +747,16 @@ function createPet(els, opts) {
   function walkTo(x, run, walkId, y) {
     if (busy()) return false;
     if (pet.mode === "sleep" || pet.mode === "sit") setMode("wake", { startle: true });
-    const target = clamp(x, minX(), maxX());
-    const targetY = freeGround && typeof y === "number" && Number.isFinite(y) ? clamp(y, minY(), floorY) : pet.gy;
+    const targetY = freeGround && typeof y === "number" && Number.isFinite(y) ? y : pet.gy;
     pet.expr = null;
-    if (Math.hypot(target - pet.x, targetY - pet.gy) < 2) {
+    if (Math.hypot(walkEnd(x) - pet.x, walkTarget(targetY) - pet.gy) < 2) {
       onEvent("arrived", { walkId, ...at() });
       return true;
     }
-    setMode(run ? "run" : "walk", { target, targetY, walkId });
+    setMode(run ? "run" : "walk", { target: x, targetY, walkId });
     return true;
   }
+  const walkTarget = (y) => freeGround ? clampY(y) : pet.gy;
   function stopWalk(walkId) {
     if ((pet.mode === "walk" || pet.mode === "run") && pet.walkId === walkId) setMode("idle");
   }
@@ -761,6 +798,7 @@ function createPet(els, opts) {
     if (pet.mode === "idle" && T >= pet.nextAt) pet.nextAt = T + rnd(2, 4);
   }
   function emit(type, p, o = {}) {
+    if (custom?.particles === false) return;
     P.push({ type, x: p.x, y: p.y, vx: 0, vy: 0, age: 0, life: 1, ...o });
   }
   function emitHeart() {
@@ -777,9 +815,11 @@ function createPet(els, opts) {
     pet.modeT += dt;
     A = anchors();
     const m = pet.mode, mt = pet.modeT;
+    if (m !== "drag" && m !== "air") pet.x = clamp(pet.x, minX(), maxX());
     let sqT = 0, strideT = 0, liftT = 0, leanT = 0, sitT = 0, bobT = 0, rate = 0, lookT = [0, 0], tiltT = 0;
     let tk = 160, tc = 12, drowseT = 0;
-    const free = roam !== "off" && T > hold && !opts.dialogOpen?.();
+    const still = !!opts.still?.();
+    const free = roam !== "off" && T > hold && !opts.dialogOpen?.() && !still;
     pet.blinkT -= dt;
     pet.blinkAge += dt;
     if (pet.blinkT <= 0) {
@@ -819,7 +859,12 @@ function createPet(els, opts) {
       }
       case "walk":
       case "run": {
-        const run = m === "run", d = pet.target - pet.x, dy = pet.targetY - pet.gy, dist = Math.hypot(d, dy), dir = Math.sign(d) || pet.facing;
+        if (still) {
+          pet.speed = 0;
+          lookT = track();
+          break;
+        }
+        const run = m === "run", d = walkEnd(pet.target) - pet.x, dy = walkTarget(pet.targetY) - pet.gy, dist = Math.hypot(d, dy), dir = Math.sign(d) || pet.facing;
         if (!freeGround || Math.abs(d) > 2) pet.facing = dir;
         const vMax = run ? 250 : 78;
         const vT = Math.min(vMax, run ? dist * 4 + 20 : dist * 3 + 14);
@@ -833,7 +878,8 @@ function createPet(els, opts) {
           play("skid", "move");
         }
         const ramp = Math.min(1, mt / (run ? 0.35 : 0.25));
-        pet.speed = lerp(pet.speed, vT * smooth(ramp), ease(run ? 6 : 9, dt));
+        const desired = opts.travelSpeed?.({ run, elapsed: mt, remaining: dist }) ?? vT * smooth(ramp);
+        pet.speed = lerp(pet.speed, desired, ease(run ? 6 : 9, dt));
         const go2 = Math.min(dist, pet.speed * dt);
         if (dist > 0) {
           pet.x += d / dist * go2;
@@ -958,9 +1004,9 @@ function createPet(els, opts) {
             pet.gvy = Math.abs(pet.gvy) * 0.55;
             pet.sqv += 0.6;
           }
-          if (pet.gy > floorY) {
-            pet.fy -= pet.gy - floorY;
-            pet.gy = floorY;
+          if (pet.gy > maxY()) {
+            pet.fy -= pet.gy - maxY();
+            pet.gy = maxY();
             pet.gvy = -Math.abs(pet.gvy) * 0.55;
             pet.sqv += 0.6;
           }
@@ -975,8 +1021,8 @@ function createPet(els, opts) {
           pet.vx = -Math.abs(pet.vx) * 0.55;
           pet.sqv += 0.6;
         }
-        if (pet.fy - 250 * S < 0 && pet.vy < 0) {
-          pet.fy = 250 * S;
+        if (pet.fy - above() < 0 && pet.vy < 0) {
+          pet.fy = above();
           pet.vy = Math.abs(pet.vy) * 0.3;
         }
         sqT = -Math.min(0.12, Math.abs(pet.vy) / 6e3);
@@ -1035,7 +1081,7 @@ function createPet(els, opts) {
       }
       case "drag": {
         pet.dx = lerp(pet.dx, pointer.x, ease(28, dt));
-        pet.dy = lerp(pet.dy, Math.min(pointer.y, floorY - 245 * S), ease(28, dt));
+        pet.dy = lerp(pet.dy, pointer.y, ease(28, dt));
         tiltT = clamp(pointer.vx * 0.035, -40, 40);
         tk = 90;
         tc = 5;
@@ -1201,20 +1247,45 @@ function createPet(els, opts) {
       pet.nextAt = T + 2.6;
     } else pet.nextAt = T + rnd(0.8, 2);
   }
-  function render() {
+  const drawn = { xf: "", shadow: "", fx: "" };
+  function render(draw = true) {
     const fc = pet._fc || FACES.neutral.f(0), fname = pet._fname || "neutral";
     const drag = pet.mode === "drag";
     const br = Math.sin(T * (pet.mode === "sleep" ? 1.7 : 2.4));
-    const sx = (1 + pet.sq * 0.7) * (1 - 0.05 * pet.stretch) * (1 - 9e-3 * br);
-    const sy = (1 - pet.sq) * (1 + 0.09 * pet.stretch) * (1 + 0.016 * br);
-    const ax = 128, ay = drag ? 36 : 256;
+    const own = !!custom?.drawsPose;
+    const sx = own ? 1 : (1 + pet.sq * 0.7) * (1 - 0.05 * pet.stretch) * (1 - 9e-3 * br);
+    const sy = own ? 1 : (1 - pet.sq) * (1 + 0.09 * pet.stretch) * (1 + 0.016 * br);
+    const ax = 128, ay = drag ? SCRUFF_Y : 256;
     let AX = drag ? pet.dx : pet.x, AY = drag ? pet.dy : pet.fy;
-    if (fc.shake) AX += Math.sin(T * 60) * 1.4;
-    else if (pet.pulse?.kind === "shiver") AX += Math.sin(T * 75) * 1.1 * envelope((T - pet.pulse.t0) / pet.pulse.dur, 0.08, 0.85);
-    const kx = S * pet.faceVis * sx, ky = S * sy, lean = pet.lean * pet.faceVis;
-    const rot = custom?.groupTilt ? custom.groupTilt(pet.mode, pet.tilt, lean) : pet.tilt + lean;
-    pet.xf = { AX, AY, ax, ay, kx, ky, rot };
-    petG.setAttribute("transform", `translate(${f(AX)} ${f(AY)}) rotate(${f(rot)}) scale(${kx.toFixed(4)} ${ky.toFixed(4)}) translate(${-ax} ${-ay})`);
+    if (!own && fc.shake) AX += Math.sin(T * 60) * 1.4;
+    else if (!own && pet.pulse?.kind === "shiver") AX += Math.sin(T * 75) * 1.1 * envelope((T - pet.pulse.t0) / pet.pulse.dur, 0.08, 0.85);
+    const kx = S * (own ? 1 : pet.faceVis) * sx, ky = S * sy, lean = pet.lean * pet.faceVis;
+    const rot2 = custom?.groupTilt ? custom.groupTilt(pet.mode, pet.tilt, lean) : own ? 0 : pet.tilt + lean;
+    pet.xf = { AX, AY, ax, ay, kx, ky, rot: rot2 };
+    if (drag) {
+      const held = stageBox(bodyBox()), over = held.y + held.h - floorY;
+      if (over > 0) {
+        AY -= over;
+        pet.dy -= over;
+        pet.xf.AY = AY;
+      }
+    }
+    const extent = figureExtent();
+    if (!drag && extent && Math.min(...sideReach(extent)) < DEFAULT_HALF_WIDTH) {
+      const box = stageBox(extent);
+      const inset = Math.min(EDGE_INSET, (W - box.w) / 2);
+      AX += clamp(0, inset - box.x, W - inset - box.x - box.w);
+      pet.xf.AX = AX;
+    }
+    if (!draw) return fname;
+    const place = () => {
+      const xf = `translate(${f(AX)} ${f(AY)}) rotate(${f(rot2)}) scale(${kx.toFixed(4)} ${ky.toFixed(4)}) translate(${-ax} ${-ay})`;
+      if (xf !== drawn.xf) {
+        petG.setAttribute("transform", xf);
+        drawn.xf = xf;
+      }
+    };
+    place();
     const legs = pet.feet.map((ft, i) => [HIPS[i][0], HIPS[i][1] + pet.low, ft[0], ft[1]]);
     const bd = 0.16 + 0.3 * pet.drowse, blink = pet.blinkAge < bd ? Math.sin(Math.PI * pet.blinkAge / bd) : 0;
     let eyes = pet.eyeCur || fc.eyes, eyeClose = 0;
@@ -1243,17 +1314,26 @@ function createPet(els, opts) {
       facing: pet.faceVis,
       tilt: pet.tilt,
       lean,
-      groupRot: rot,
+      groupRot: rot2,
       gesture
     });
-    const footY = drag ? pet.dy + 220 * S * 1.09 : pet.fy;
+    if (custom.outline) {
+      const box = stageBox(custom.outline);
+      const insetX = Math.min(EDGE_INSET, (W - box.w) / 2), top = Math.min(EDGE_INSET, floorY - box.h);
+      AX += clamp(0, insetX - box.x, W - insetX - box.x - box.w);
+      AY += clamp(0, top - box.y, floorY - box.y - box.h);
+      pet.xf.AX = AX;
+      pet.xf.AY = AY;
+      place();
+    }
+    const footY = drag ? pet.dy + (256 - SCRUFF_Y) * S * 1.09 : pet.fy;
     const shadowY = freeGround && drag ? footY + 40 * S : groundY();
     const k = clamp(1 - (shadowY - footY) / 420, 0.3, 1);
-    shadowEl.setAttribute("cx", f(AX));
-    shadowEl.setAttribute("cy", f(shadowY - 2));
-    shadowEl.setAttribute("rx", f(72 * S * k * (1 + pet.sq * 0.5)));
-    shadowEl.setAttribute("ry", f(10 * S * k + 1));
-    shadowEl.setAttribute("opacity", f(k));
+    const shadow = [f(AX), f(shadowY - 2), f(72 * S * k * (1 + pet.sq * 0.5)), f(10 * S * k + 1), f(k)];
+    if (shadow.join() !== drawn.shadow) {
+      ["cx", "cy", "rx", "ry", "opacity"].forEach((name, i) => shadowEl.setAttribute(name, shadow[i]));
+      drawn.shadow = shadow.join();
+    }
     let s = "";
     const sc = S / 0.48;
     const zPaint = custom?.colors?.z ? `stroke="${custom.colors.z}"` : 'class="eye"';
@@ -1273,7 +1353,10 @@ function createPet(els, opts) {
         s += `<path class="tearf" transform="translate(${f(p.x)} ${f(p.y)}) scale(${f(0.9 * sc)})" d="${DROP}"/>`;
       }
     }
-    fxG.innerHTML = s;
+    if (s !== drawn.fx) {
+      fxG.innerHTML = s;
+      drawn.fx = s;
+    }
     return fname;
   }
   const now = (p) => p?.t ?? performance.now();
@@ -1284,7 +1367,7 @@ function createPet(els, opts) {
     return { x: (b.x - a.x) / dt, y: (b.y - a.y) / dt };
   }
   function grab() {
-    const scruff = toStage(128, 36);
+    const scruff = toStage(128, SCRUFF_Y);
     pet.expr = null;
     setMode("drag", { dx: scruff.x, dy: scruff.y });
     play("grab", "touch");
@@ -1323,7 +1406,7 @@ function createPet(els, opts) {
     }
     return pet.cursor = over ? "grab" : "";
   }
-  function pointerUp(p) {
+  function pointerUp(p, cancelled = false) {
     pet.cursor = "";
     if (!press) return;
     if (pet.mode === "drag") {
@@ -1332,7 +1415,8 @@ function createPet(els, opts) {
       pet.x = clamp(foot.x, minX(), maxX());
       const speed = Math.hypot(v.x, v.y);
       if (freeGround) {
-        pet.gy = clamp(foot.y, minY(), floorY);
+        const held = stageBox(bodyBox()), low = held.y + held.h - under();
+        pet.gy = clampY(low);
         pet.fy = Math.min(pet.gy, foot.y);
         pet.vx = clamp(v.x, -1800, 1800);
         pet.gvy = clamp(v.y, -1800, 1800) * 0.6;
@@ -1345,8 +1429,17 @@ function createPet(els, opts) {
       pet.airKind = "throw";
       if (speed > 700) play("whoosh", "move");
       setMode("air");
-      onEvent("touch", { kind: speed > 700 ? "throw" : "drop", x: Math.round(pet.x) });
-    } else if (now(p) - press.t < 400) {
+      onEvent("touch", speed > 700 ? { kind: "throw", x: Math.round(pet.x) } : { kind: "drop", ...at() });
+    } else if (!cancelled && now(p) - press.t < 400) {
+      if (custom?.poke) {
+        const asleep = pet.mode === "sleep";
+        if (asleep || pet.mode === "sit") setMode("wake", { startle: false });
+        const said = custom.poke(fromStage(p));
+        const part = typeof said?.part === "string" ? said.part : void 0;
+        onEvent("touch", { kind: "poke", ...part && { part }, ...asleep && { woke: true } });
+        press = null;
+        return;
+      }
       if (pet.mode === "sleep" || pet.mode === "sit") {
         const wasAsleep = pet.mode === "sleep";
         setMode("wake", { startle: true });
@@ -1369,14 +1462,17 @@ function createPet(els, opts) {
     if (pet.mode !== "drag") return;
     Object.assign(pointer, { x: p.x, y: p.y, vx: 0, samples: [] });
     pet.x = clamp(p.x, minX(), maxX());
-    pet.fy = Math.min(floorY, p.y + 220 * S);
-    if (freeGround) pet.gy = clamp(pet.fy, minY(), floorY);
+    pet.fy = Math.min(freeGround ? maxY() : floorY, p.y + (256 - SCRUFF_Y) * S);
+    if (freeGround) pet.gy = clampY(pet.fy);
     pet.vx = 0;
     pet.vy = 0;
     pet.gvy = 0;
-    pet.airKind = "drop";
-    setMode("air");
-    onEvent("touch", { kind: "drop", x: Math.round(pet.x) });
+    if (freeGround && custom?.holdsAltitude) setMode("idle");
+    else {
+      pet.airKind = "drop";
+      setMode("air");
+    }
+    onEvent("touch", { kind: "drop", ...at() });
   }
   function shiftDrag(dx, dy) {
     if (pet.mode !== "drag") return;
@@ -1399,10 +1495,14 @@ function createPet(els, opts) {
   }
   const anchor = () => toStage(A.bubble[0], A.bubble[1] + pet.low);
   function layout() {
-    const [x0, y0, x1, y1] = custom?.extent ?? EXTENT;
-    const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => toStage(x, y));
-    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const extent = figureExtent();
+    const box = boxAround(stageBox(extent ?? EXTENT), custom?.outline && stageBox(custom.outline));
     const side = toStage(128, 128 + pet.low);
+    const half = halfWidth(extent), [left, right] = sideReach(extent);
+    const narrow = half < DEFAULT_HALF_WIDTH && pet.mode !== "drag";
+    const reachLeft = narrow ? Math.max(left * S, pet.x - box.x) : left * S;
+    const reachRight = narrow ? Math.max(right * S, box.x + box.w - pet.x) : right * S;
+    const reach = narrow ? Math.max(half * S, reachLeft, reachRight) : half * S;
     return {
       x: pet.x,
       ...freeGround ? { y: pet.gy } : {},
@@ -1412,10 +1512,11 @@ function createPet(els, opts) {
       pressing: !!press,
       cursor: pet.cursor,
       moving: !!press || MOVING_MODES.has(pet.mode) || !!pet.pulse || Math.abs(pet.faceVis - pet.facing) > 0.05,
-      box: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) },
+      box,
       hit: hits(),
       bubble: anchor(),
-      side: { x: side.x, y: side.y, reach: 104 * S }
+      ...custom?.anchors?.head && { head: toStage(...custom.anchors.head) },
+      side: { x: side.x, y: side.y, reach, reachLeft, reachRight }
     };
   }
   resize();
@@ -1450,8 +1551,15 @@ function createPet(els, opts) {
     get time() {
       return T;
     },
+    /** The stage, where the body's middle may stand as it faces now (`minX`, `maxX`), and the highest and lowest ground lines of a free body (`minY`, `maxY`). */
     get bounds() {
-      return { W, H, floorY, S, minX: minX(), maxX: maxX(), minY: minY() };
+      return { W, H, floorY, S, minX: minX(), maxX: maxX(), minY: minY(), maxY: maxY() };
+    },
+    /** Where the walk under way ends as the body is now: its target in reach of the stage edges. */
+    travelTarget: () => ({ x: walkEnd(pet.target), y: walkTarget(pet.targetY) }),
+    /** Where a walk to the left ends at the farthest (`minX`), and one to the right (`maxX`). */
+    get walkBounds() {
+      return { minX: minX(-1), maxX: maxX(1) };
     },
     /** A free body stands anywhere on the stage (`opts.ground`). */
     freeGround,
@@ -1561,7 +1669,7 @@ function loadImage(url) {
   });
 }
 async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {}) {
-  const createRig3 = opts.kit?.createRig ?? (await Promise.resolve().then(() => (init_rig(), rig_exports))).createRig;
+  const createRig2 = opts.kit?.createRig ?? (await Promise.resolve().then(() => (init_rig(), rig_exports))).createRig;
   const model = opts.model || await (await fetch(new URL("model.json", base))).json();
   const asset = opts.asset || ((p) => new URL(p, base));
   const load = opts.loadImage || loadImage;
@@ -1680,17 +1788,17 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
   const fg1 = faceCv.getContext("2d"), fg2 = faceCv2.getContext("2d");
   let fg = fg1;
   const eyeCv = document.createElement("canvas");
-  const INK = "#5a2330";
-  const poly2 = (c, x) => c[0] * x * x + c[1] * x + c[2];
+  const INK2 = "#5a2330";
+  const poly22 = (c, x) => c[0] * x * x + c[1] * x + c[2];
   const EYE = Object.fromEntries(EYES.map((k) => {
     const e = feat.eyes[k], [x0, , x1] = e.ball;
     let h = 0;
-    for (let x = x0 + 4; x < x1 - 4; x += 2) h = Math.max(h, poly2(e.rimFit, x) - poly2(e.lidFit, x));
+    for (let x = x0 + 4; x < x1 - 4; x += 2) h = Math.max(h, poly22(e.rimFit, x) - poly22(e.lidFit, x));
     const cx = (e.iris[0] + e.iris[2]) / 2;
-    return [k, { ...e, travel: h + 2, cx, cy: poly2(e.lidFit, cx) }];
+    return [k, { ...e, travel: h + 2, cx, cy: poly22(e.lidFit, cx) }];
   }));
   const hl = { dx: 0, dy: 0, scale: 1, quiver: 0, alpha: 1 };
-  const HL_MOOD = {
+  const HL_MOOD2 = {
     sad: { scale: 1.12, quiver: 1 },
     worried: { scale: 1.1, quiver: 0.8 },
     shy: { scale: 1.1, quiver: 0.6 },
@@ -1703,7 +1811,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     content: { alpha: 0.8 },
     waking: { alpha: 0.75 }
   };
-  function paintOpenEye(k, open, ix, iy, tilt, glint = 0, t = 0) {
+  function paintOpenEye(k, open, ix, iy, tilt, glint, hl2, t) {
     const e = EYE[k], [bx0, by0, bx1, by1] = e.ball, w = bx1 - bx0, h = by1 - by0;
     if (eyeCv.width !== w + 40 || eyeCv.height !== h + 40) {
       eyeCv.width = w + 40;
@@ -1719,13 +1827,13 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     const d = (1 - clamp2(open, 0, 1)) * e.travel, tn = Math.tan(tilt);
     const hlImg = img[`${k}_hl`];
     if (hlImg && e.hl) {
-      const gx = k === "eyeL" ? 1 : 0.35, ph = k === "eyeL" ? 0 : 1.7, q = hl.quiver;
-      const w2 = hlImg.width * hl.scale, h2 = hlImg.height * hl.scale;
-      const cx = (e.hl[0] + e.hl[2]) / 2 + ix + (hl.dx + q * 0.8 * Math.sin(t * 29 + ph)) * gx;
-      let cy = (e.hl[1] + e.hl[3]) / 2 + iy + hl.dy + q * 0.6 * Math.sin(t * 37 + ph);
-      const lid = poly2(e.lidFit, clamp2(cx, bx0, bx1)) + d + tn * (cx - e.cx) + 2;
+      const gx = k === "eyeL" ? 1 : 0.35, ph = k === "eyeL" ? 0 : 1.7, q = hl2.quiver;
+      const w2 = hlImg.width * hl2.scale, h2 = hlImg.height * hl2.scale;
+      const cx = (e.hl[0] + e.hl[2]) / 2 + ix + (hl2.dx + q * 0.8 * Math.sin(t * 29 + ph)) * gx;
+      let cy = (e.hl[1] + e.hl[3]) / 2 + iy + hl2.dy + q * 0.6 * Math.sin(t * 37 + ph);
+      const lid = poly22(e.lidFit, clamp2(cx, bx0, bx1)) + d + tn * (cx - e.cx) + 2;
       if (cy - h2 / 2 < lid) cy = Math.max(cy, Math.min(lid + h2 / 2, (e.iris[1] + e.iris[3]) / 2 + iy));
-      g.globalAlpha = hl.alpha;
+      g.globalAlpha = hl2.alpha;
       g.drawImage(hlImg, cx - w2 / 2, cy - h2 / 2, w2, h2);
       g.globalAlpha = 1;
     }
@@ -1756,7 +1864,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     g.globalCompositeOperation = "destination-out";
     g.beginPath();
     g.moveTo(bx0 - 20, by0 - 20);
-    for (let x = bx0 - 20; x <= bx1 + 20; x += 3) g.lineTo(x, poly2(e.lidFit, clamp2(x, bx0, bx1)) + d + tn * (x - e.cx) - 1);
+    for (let x = bx0 - 20; x <= bx1 + 20; x += 3) g.lineTo(x, poly22(e.lidFit, clamp2(x, bx0, bx1)) + d + tn * (x - e.cx) - 1);
     g.lineTo(bx1 + 20, by0 - 20);
     g.closePath();
     g.fill();
@@ -1785,7 +1893,6 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
   }
   const CHEEKS = [[618, 770, 40, 20], [852, 762, 22, 15]];
   function paintBlush(a) {
-    if (a < 0.02) return;
     for (const [x, y, rx, ry] of CHEEKS) {
       fg.save();
       fg.translate(x - FACE.x, y - FACE.y);
@@ -1803,7 +1910,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
   function lineMouth(form, w = 1) {
     const cx = 766 - FACE.x, cy = 772 - FACE.y;
     fg.save();
-    fg.strokeStyle = INK;
+    fg.strokeStyle = INK2;
     fg.lineWidth = 3;
     fg.lineCap = "round";
     fg.beginPath();
@@ -1812,7 +1919,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     fg.stroke();
     fg.restore();
   }
-  const MOUTH = {
+  const MOUTH2 = {
     neutral: "neutral_mouth",
     happy: "happy_mouth",
     wink: ["happy_mouth", 0.8],
@@ -1862,19 +1969,19 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     });
     fg.restore();
   }
-  function paintFace(fc, face, o, t) {
-    fg.setTransform(1, 0, 0, 1, 0, 0);
-    fg.clearRect(0, 0, FACE.w, FACE.h);
-    paintBlush(fc.blush || 0);
-    if (fc.streams) paintStreams(t);
+  function faceOps(fc, face, o, t) {
+    const ops = [];
+    if ((fc.blush || 0) >= 0.02) ops.push(["blush", fc.blush]);
+    if (fc.streams) ops.push(["streams", t]);
     const shut = Math.max(o.blink || 0, o.eyeClose || 0);
     const lx = clamp2(o.look[0], -6, 6), ly = clamp2(o.look[1], -5, 5);
     const tilt = fc.brows === "angry" ? 0.2 : fc.brows === "sad" ? -0.16 : 0;
+    const h = { ...hl, quiver: hl.quiver < 0.01 ? 0 : hl.quiver };
     fc.eyes.forEach((e, i) => {
       const k = EYES[i], side = k === "eyeL" ? 1 : -1;
       const squash = { sy: 1 - 0.85 * (o.eyeClose || 0) };
       if ((face === "surprised" || fc.wide) && e.shape === "ring") {
-        sprite(`surprised_${k}`, squash);
+        ops.push(["sprite", `surprised_${k}`, squash]);
         return;
       }
       switch (e.shape) {
@@ -1883,35 +1990,44 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
           const open2 = (e.shape === "ring" ? clamp2(e.ry / e.rx, 0, 1) * (tilt ? 0.8 : 1) : clamp2(e.ry / 16, 0, 1)) * (1 - shut);
           const gx = k === "eyeL" ? 1 : 0.35;
           const ix = clamp2((lx + (e.dx || 0)) * gx, -6 * gx, 6 * gx), iy = clamp2(ly * 0.7 + (e.dy || 0) * 0.7, -3.5, 3.5);
-          paintOpenEye(k, open2, ix, iy + (e.shape === "lid" ? 3 : 0), tilt * side, fc.sparkle ? 1 : 0, t);
+          const glint = fc.sparkle ? 1 : 0;
+          ops.push(["eye", k, open2, ix, iy + (e.shape === "lid" ? 3 : 0), tilt * side, glint, h, glint || h.quiver ? t : 0]);
           break;
         }
         case "up":
-          sprite(`happy_${k}`, squash);
+          ops.push(["sprite", `happy_${k}`, squash]);
           break;
         case "down":
-          sprite(`sleep_${k}`, squash);
+          ops.push(["sprite", `sleep_${k}`, squash]);
           break;
         case "gt":
         case "lt":
-          sprite(`drag_${k}`, { s: 1 + 0.03 * Math.sin(t * 22 + i) });
+          ops.push(["sprite", `drag_${k}`, { s: 1 + 0.03 * Math.sin(t * 22 + i) }]);
           break;
         case "heart":
-          sprite(`love_${k}`, { s: 0.94 + 0.06 * (e.s ?? 1) / 0.8 });
+          ops.push(["sprite", `love_${k}`, { s: 0.94 + 0.06 * (e.s ?? 1) / 0.8 }]);
           break;
         case "spiral":
-          sprite(`dizzy_${k}`, { rot: (e.rot || 0) * 0.6 });
+          ops.push(["sprite", `dizzy_${k}`, { rot: (e.rot || 0) * 0.6 }]);
           break;
       }
     });
     const talk = o.talk || 0;
     const gapOpen = clamp2((Math.max(fc.gap[0], fc.gap[1]) - 50) / 14, 0, 1);
-    const m = MOUTH[face] ?? "neutral_mouth";
+    const m = MOUTH2[face] ?? "neutral_mouth";
     const open = Math.max(talk * (0.45 + 0.45 * Math.abs(Math.sin(t * 17))), face === "sleepy" || face === "waking" ? gapOpen : 0);
-    if (open > 0.12) sprite(face === "surprised" ? "surprised_mouth" : "happy_mouth", { sy: 0.35 + 0.65 * open, sx: 0.85 + 0.15 * open });
-    else if (typeof m === "number") lineMouth(m);
-    else if (Array.isArray(m)) sprite(m[0], { s: m[1] });
-    else sprite(m);
+    if (open > 0.12) ops.push(["sprite", face === "surprised" ? "surprised_mouth" : "happy_mouth", { sy: 0.35 + 0.65 * open, sx: 0.85 + 0.15 * open }]);
+    else if (typeof m === "number") ops.push(["line", m]);
+    else if (Array.isArray(m)) ops.push(["sprite", m[0], { s: m[1] }]);
+    else ops.push(["sprite", m]);
+    return ops;
+  }
+  const PAINT = { blush: paintBlush, streams: paintStreams, eye: paintOpenEye, sprite, line: lineMouth };
+  const opsKey = (ops) => JSON.stringify(ops, (k, v) => typeof v === "number" ? f1(v) : v);
+  function paintFace(ops) {
+    fg.setTransform(1, 0, 0, 1, 0, 0);
+    fg.clearRect(0, 0, FACE.w, FACE.h);
+    for (const [what, ...args] of ops) PAINT[what](...args);
   }
   const VIEW = model.view;
   let fo = null, canvas = null, fxG = null, rig = null, mountedIn = null, pxScale = 0, frameN = 0;
@@ -1936,7 +2052,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     }
     fxG = document.createElementNS(SVGNS, "g");
     petG.append(fo, fxG);
-    rig = createRig3(canvas, { deformers: L.deformers, parts: L.parts, view: VIEW });
+    rig = createRig2(canvas, { deformers: L.deformers, parts: L.parts, view: VIEW });
     for (const n in tex) rig.upload(n, tex[n]);
     if (fade) for (const n in fade.set.tex) rig.upload(n + "@mix", fade.set.tex[n]);
     mountedIn = petG;
@@ -1950,12 +2066,9 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     fade = null;
     if (rig) for (const n in tex) rig.upload(n, tex[n]);
   }
-  let schemeSeq = 0;
   function setScheme(id, o = {}) {
     const next = pickOf(id), key = `${next.scheme}-${next.outfit}`;
-    const req = ++schemeSeq;
     const apply = (set) => {
-      if (req !== schemeSeq) return;
       endFade();
       if (scheme === next.scheme && outfit === next.outfit && tex === set.tex) return;
       scheme = next.scheme;
@@ -2012,6 +2125,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
   };
   let lastT = null, prevTilt = 0, prevYaw = 0, prevLow = 0, headTilt = 0, fx = "";
   let prevLook = null, prevShut = 0;
+  let painted = { key: "", img: null, rig: null };
   let rootWas = {};
   const GROUP = { air: [1, 1], drag: [1, 1], crouch: [1, 1], land: [1, 1], walk: [1, 0.5], run: [1, 0.5], dance: [0.6, 0] };
   let wTilt = 0, wLean = 0, facing = 1;
@@ -2048,41 +2162,41 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     confused: [0.2, 0.1],
     bowing: [-0.2, 0.2]
   };
-  const both = (y, a = 0, f2 = 0, x = 0) => [[y, a, f2, x], [y, a * 0.6, f2 * 0.6, x * 0.6]];
-  const BROW = {
-    surprised: both(32, 4, 12),
-    excited: both(20, 2, 9),
-    happy: both(9, 0, 6),
-    love: both(9, 4, 6),
-    listening: both(9, 0, 4),
-    waking: both(6, 6),
+  const both2 = (y, a = 0, f2 = 0, x = 0) => [[y, a, f2, x], [y, a * 0.6, f2 * 0.6, x * 0.6]];
+  const BROW2 = {
+    surprised: both2(32, 4, 12),
+    excited: both2(20, 2, 9),
+    happy: both2(9, 0, 6),
+    love: both2(9, 4, 6),
+    listening: both2(9, 0, 4),
+    waking: both2(6, 6),
     wink: [[9, 0, 6, 0], [-5, 0, 3, 0]],
-    angry: both(-14, -44, -6, 8),
-    determined: both(-6, -28, -3, 5),
-    pout: both(-6, -22, -6, 5),
-    run: both(2, -12, -3),
-    squeeze: both(-12, -14, -8, 6),
-    shy: both(0, 16, -4, 4),
-    sad: both(-10, 30, -2, 6),
-    cry: both(-10, 38, -4, 8),
-    worried: both(-6, 24, 0, 5),
-    scared: both(6, 26, 0, 5),
-    flustered: both(2, 22, 0, 4),
-    dragged: both(-4, 24, 0, 6),
-    sleepy: both(-10, 2, -4),
-    sleep: both(-10, 4, -2),
-    content: both(-3, 0, 3),
-    bowing: both(-3, 3),
+    angry: both2(-14, -44, -6, 8),
+    determined: both2(-6, -28, -3, 5),
+    pout: both2(-6, -22, -6, 5),
+    run: both2(2, -12, -3),
+    squeeze: both2(-12, -14, -8, 6),
+    shy: both2(0, 16, -4, 4),
+    sad: both2(-10, 30, -2, 6),
+    cry: both2(-10, 38, -4, 8),
+    worried: both2(-6, 24, 0, 5),
+    scared: both2(6, 26, 0, 5),
+    flustered: both2(2, 22, 0, 4),
+    dragged: both2(-4, 24, 0, 6),
+    sleepy: both2(-10, 2, -4),
+    sleep: both2(-10, 4, -2),
+    content: both2(-3, 0, 3),
+    bowing: both2(-3, 3),
     dizzy: [[12, 14, 0, 0], [-6, -10, 0, 0]],
     thinking: [[-6, -14, -4, 4], [14, 4, 6, 0]],
     smug: [[-8, -18, 0, 0], [14, -6, 4, 0]],
     confused: [[-10, -12, -4, 3], [22, 6, 8, 0]]
   };
-  const BROW_OVER = /* @__PURE__ */ new Set(["sad", "cry", "worried", "scared", "flustered", "dragged"]);
-  const BROW_RATE = { surprised: 18, scared: 18, excited: 14, angry: 16, dragged: 16, squeeze: 16, sad: 4, cry: 4, worried: 6, sleepy: 3, sleep: 3, content: 4 };
-  const BROW_STILL = /* @__PURE__ */ new Set(["angry", "sad", "cry", "sleepy", "sleep", "squeeze", "dizzy"]);
-  const HEAD_TILT = { shy: 7, thinking: -8, smug: -6, pout: -4, confused: -7, worried: 3, cry: 4 };
-  const HEAD_PITCH = { sad: 0.35, cry: 0.45, worried: 0.15 };
+  const BROW_OVER2 = /* @__PURE__ */ new Set(["sad", "cry", "worried", "scared", "flustered", "dragged"]);
+  const BROW_RATE2 = { surprised: 18, scared: 18, excited: 14, angry: 16, dragged: 16, squeeze: 16, sad: 4, cry: 4, worried: 6, sleepy: 3, sleep: 3, content: 4 };
+  const BROW_STILL2 = /* @__PURE__ */ new Set(["angry", "sad", "cry", "sleepy", "sleep", "squeeze", "dizzy"]);
+  const HEAD_TILT2 = { shy: 7, thinking: -8, smug: -6, pout: -4, confused: -7, worried: 3, cry: 4 };
+  const HEAD_PITCH2 = { sad: 0.35, cry: 0.45, worried: 0.15 };
   const BROW_SPLIT = U(765);
   const browNow = [[0, 0, 0, 0], [0, 0, 0, 0]];
   let browOver = 0;
@@ -2110,7 +2224,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     const breath = Math.sin(t * (mode === "sleep" ? 1.7 : 2.4));
     let tiltT = o.look[0] * 0.7 + Math.sin(t * 0.9) * 1.2 + o.look[1] * 0.4;
     if (mode === "sleep") tiltT += 6;
-    tiltT += HEAD_TILT[face] || 0;
+    tiltT += HEAD_TILT2[face] || 0;
     if (face === "dizzy") tiltT += 3 * Math.sin(t * 4.5);
     if (held) tiltT += o.swing * 0.25;
     headTilt = sp.head.step(tiltT, dt);
@@ -2133,7 +2247,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     const yawVel = (gYaw - prevYaw) / Math.max(dt, 1e-3);
     prevYaw = gYaw;
     const angleX = clamp2(clamp2(o.look[0] / 5, -1, 1) * 0.9 + gYaw, -1.4, 1.4);
-    const angleY = clamp2(clamp2(o.look[1] / 4, -1, 1) * 0.7 + (mode === "sleep" ? 0.8 : 0) + (HEAD_PITCH[face] || 0) + nod * 0.9 + bow * 0.5, -1.4, 1.4);
+    const angleY = clamp2(clamp2(o.look[1] / 4, -1, 1) * 0.7 + (mode === "sleep" ? 0.8 : 0) + (HEAD_PITCH2[face] || 0) + nod * 0.9 + bow * 0.5, -1.4, 1.4);
     const sway = clamp2(o.swing / 26, -1.6, 1.6);
     const up = airborne || held ? 1 : 0;
     const hair = sp.hair.step(sway * 1.1 - tiltVel * 4e-3 - yawVel * 0.02 + (walking ? -0.25 : 0) - runK * 0.5, dt);
@@ -2235,13 +2349,13 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
         if (t - talkedAt > 0.8 || t - browFlashAt > 2.5 && Math.random() < dt * 0.4) browFlashAt = t;
         talkedAt = t;
       }
-      const ft = (t - browFlashAt) / 0.5, flash = ft >= 0 && ft < 1 && !BROW_STILL.has(face) ? 7 * Math.sin(Math.PI * ft) ** 2 : 0;
-      const pose = BROW[face] || both(0), rate = BROW_RATE[face] || 9;
+      const ft = (t - browFlashAt) / 0.5, flash = ft >= 0 && ft < 1 && !BROW_STILL2.has(face) ? 7 * Math.sin(Math.PI * ft) ** 2 : 0;
+      const pose = BROW2[face] || both2(0), rate = BROW_RATE2[face] || 9;
       browNow.forEach((b, i) => {
         b[0] = lerp2(b[0], pose[i][0] + flash - 2 * (o.blink || 0), ease2(rate, dt));
         for (let j = 1; j < 4; j++) b[j] = lerp2(b[j], pose[i][j], ease2(rate * 0.75, dt));
       });
-      browOver = lerp2(browOver, BROW_OVER.has(face) ? 1 : 0, ease2(14, dt));
+      browOver = lerp2(browOver, BROW_OVER2.has(face) ? 1 : 0, ease2(14, dt));
       BROWS.forEach((b, i) => {
         const [Y, A, F, X] = browNow[i], outer = U(b.outer[0]), inner = U(b.inner[0]), toNose = Math.sign(inner - outer);
         st[`brow${i}`] = { a: -toNose * Math.atan2(A, Math.abs(b.inner[0] - b.outer[0])) * 180 / Math.PI, tx: X * toNose * S, ty: -Y * S };
@@ -2303,12 +2417,16 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     prevShut = shut;
     hl.dx = sp.hlX.step(-(look[0] - was[0]) / Math.max(dt, 1e-3) * 0.03 - yawVel * 0.8, dt);
     hl.dy = sp.hlY.step(-(look[1] - was[1]) / Math.max(dt, 1e-3) * 0.03 + shutV * 0.12, dt);
-    const mood = HL_MOOD[face] || {};
+    const mood = HL_MOOD2[face] || {};
     hl.scale = lerp2(hl.scale, mood.scale ?? 1, ease2(6, dt));
     hl.quiver = lerp2(hl.quiver, mood.quiver ?? 0, ease2(4, dt));
     hl.alpha = lerp2(hl.alpha, mood.alpha ?? 1, ease2(4, dt));
-    paintFace(fc, face, o, t);
-    rig.upload("faceFx", faceCv);
+    const ops = faceOps(fc, face, o, t), key = opsKey(ops);
+    if (key !== painted.key || img !== painted.img || rig !== painted.rig) {
+      paintFace(ops);
+      rig.upload("faceFx", faceCv);
+      painted = { key, img, rig };
+    }
     st.mix = 0;
     if (fade) {
       if (fade.t0 == null) fade.t0 = t;
@@ -2316,7 +2434,7 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
       const own = img;
       img = fade.set.img;
       fg = fg2;
-      paintFace(fc, face, o, t);
+      paintFace(ops);
       img = own;
       fg = fg1;
       rig.upload("faceFx@mix", faceCv2);
@@ -2436,11 +2554,6 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
     },
     /** Loads every scheme's and outfit's textures, so later switches are immediate. */
     preload: () => Promise.all(SCHEMES.flatMap((sc) => OUTFITS2.map((of) => loadScheme(sc.id, of.id)))),
-    /** Re-uploads every part texture from its source. 个别驱动在换装的上传突发里会静默丢掉
-        几张(部件变成透明/残留旧图),换装完成后由集成层调一次,把全部贴图重传一遍自愈。 */
-    refresh: () => {
-      if (rig) for (const n in tex) rig.upload(n, tex[n]);
-    },
     get scheme() {
       return `${scheme}-${outfit}`;
     },
@@ -2465,19 +2578,698 @@ async function createWhaleFigure(base = new URL("./", import.meta.url), opts = {
   };
 }
 
+// vendor/kitten/face.js
+var SVG = "http://www.w3.org/2000/svg";
+var SHAPES = { up: "happy", down: "closed", gt: "squeeze", lt: "squeeze", heart: "love", spiral: "dizzy" };
+var SIDES = ["near", "far"];
+var DRAWN = {
+  angry: ["stern", "stern"],
+  determined: ["stern", "closed"],
+  sad: ["soft", "soft"],
+  worried: ["soft", "squeeze"],
+  sleepy: ["sleepy", "sleepy"],
+  thinking: ["away", "closed"]
+};
+var MOUTH = {
+  neutral: "neutral",
+  happy: "happy",
+  wink: ["happy", 0.8],
+  love: "love",
+  shy: ["squeeze", 0.7],
+  surprised: "wide",
+  sleepy: "closed",
+  sleep: "closed",
+  dizzy: "dizzy",
+  dragged: "squeeze",
+  content: "neutral",
+  waking: ["wide", 0.6],
+  squeeze: "closed",
+  listening: "neutral",
+  thinking: "closed",
+  run: ["happy", 0.7],
+  angry: -1,
+  sad: -1.2,
+  smug: 0.7,
+  pout: ["wide", 0.45],
+  worried: ["squeeze", 0.6],
+  determined: 0.15,
+  flustered: ["squeeze", 0.8],
+  scared: ["squeeze", 0.8],
+  excited: "happy",
+  cry: ["wide", 0.8],
+  confused: -0.35,
+  bowing: "closed"
+};
+var HL_MOOD = {
+  sad: { scale: 1.12, quiver: 1 },
+  worried: { scale: 1.1, quiver: 0.8 },
+  shy: { scale: 1.1, quiver: 0.6 },
+  pout: { scale: 1.06, quiver: 0.4 },
+  excited: { scale: 1.18 },
+  listening: { scale: 1.06 },
+  angry: { scale: 0.78 },
+  determined: { scale: 0.86 },
+  sleepy: { scale: 0.92, alpha: 0.7 },
+  content: { alpha: 0.8 },
+  waking: { alpha: 0.75 }
+};
+var both = (y, a = 0, x = 0) => [[y, a, x], [y, a * 0.6, x * 0.6]];
+var BROW = {
+  surprised: both(32, 4),
+  excited: both(20, 2),
+  happy: both(9),
+  love: both(9, 4),
+  listening: both(9),
+  waking: both(6, 6),
+  wink: [[9, 0, 0], [-5, 0, 0]],
+  angry: both(-14, -44, 8),
+  determined: both(-6, -28, 5),
+  pout: both(-6, -22, 5),
+  run: both(2, -12),
+  squeeze: both(-12, -14, 6),
+  shy: both(0, 16, 4),
+  sad: both(-10, 30, 6),
+  cry: both(-10, 38, 8),
+  worried: both(-6, 24, 5),
+  scared: both(6, 26, 5),
+  flustered: both(2, 22, 4),
+  dragged: both(-4, 24, 6),
+  sleepy: both(-10, 2),
+  sleep: both(-10, 4),
+  content: both(-3),
+  bowing: both(-3, 3),
+  dizzy: [[12, 14, 0], [-6, -10, 0]],
+  thinking: [[-6, -14, 4], [14, 4, 0]],
+  smug: [[-8, -18, 0], [14, -6, 0]],
+  confused: [[-10, -12, 3], [22, 6, 0]]
+};
+var BROW_RATE = { surprised: 18, scared: 18, excited: 14, angry: 16, dragged: 16, squeeze: 16, sad: 4, cry: 4, worried: 6, sleepy: 3, sleep: 3, content: 4 };
+var BROW_STILL = /* @__PURE__ */ new Set(["angry", "sad", "cry", "sleepy", "sleep", "squeeze", "dizzy"]);
+var K = 1.2;
+var WHALE_BROW = [93, 53];
+var BROW_OVER = /* @__PURE__ */ new Set(["sad", "cry", "worried", "scared", "flustered", "dragged"]);
+var LID_SHARE = 0.64;
+var clamp3 = (value, low, high) => Math.max(low, Math.min(high, value));
+var lerp3 = (a, b, k) => a + (b - a) * k;
+var ease3 = (rate, dt) => 1 - Math.exp(-rate * dt);
+var poly2 = (c, x) => c[0] * x * x + c[1] * x + c[2];
+var f12 = (v) => v.toFixed(1);
+var nextId = 0;
+function svg(parent, tag, attrs = {}) {
+  const el = parent.ownerDocument.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  parent.append(el);
+  return el;
+}
+function setSprite(el, texture) {
+  if (el.getAttribute("href") === String(texture?.href ?? "")) return;
+  if (!texture) {
+    el.setAttribute("href", "");
+    el.setAttribute("visibility", "hidden");
+    return;
+  }
+  const [x, y, width, height] = texture.rect;
+  for (const [name, value] of Object.entries({ x, y, width, height, href: texture.href, visibility: "visible" })) {
+    el.setAttribute(name, value);
+  }
+}
+function drawFace(head, art) {
+  const id = "gemini-face-" + ++nextId;
+  const defs = svg(head, "defs");
+  const image = (parent, texture) => {
+    const el = svg(parent, "image", { preserveAspectRatio: "none", visibility: "hidden" });
+    if (texture) setSprite(el, texture);
+    return el;
+  };
+  const EYE = SIDES.map((side) => {
+    const layer = (name) => art[`eye-${side}-${name}`];
+    const [bx, by, bw, bh] = layer("ball").rect, [ix, iy, iw, ih] = layer("iris").rect, [hx, hy, hw, hh] = layer("hl").rect;
+    const { lidFit, rimFit } = art.eyes[side];
+    let travel = 0;
+    for (let x = bx + 4; x < bx + bw - 4; x += 2) travel = Math.max(travel, poly2(rimFit, x) - poly2(lidFit, x));
+    const cx = ix + iw / 2;
+    const room = [-Math.max(0, ix - bx - 2), Math.max(0, bx + bw - ix - iw - 2), Math.max(0, by + bh - iy - ih - 2)];
+    return { side, layer, ball: [bx, by, bx + bw, by + bh], irisMid: [cx, iy + ih / 2], iris: [iw, ih], hl: [hx + hw / 2, hy + hh / 2, hw, hh], lidFit, rimFit, room, travel: travel + 2, cx, cy: poly2(lidFit, cx) };
+  });
+  const [nb, fb] = EYE.map((e) => e.ball);
+  const cheeks = [[(nb[0] + nb[2]) / 2, nb[3] + 8, (nb[2] - nb[0]) * 0.3, 17], [(fb[0] + fb[2]) / 2, fb[3] + 6, (fb[2] - fb[0]) * 0.34, 13]];
+  const [, faceTop, , faceH] = art.face.rect, jaw = faceTop + faceH;
+  const tearsAt = [{ at: 0.55, k: 0.22, end: jaw - 30 }, { at: 0.5, k: 0.3, end: jaw - 36 }];
+  const flush = svg(defs, "radialGradient", { id: id + "-flush" });
+  svg(flush, "stop", { offset: 0, "stop-color": "#ff788c" });
+  svg(flush, "stop", { offset: 1, "stop-color": "#ff788c", "stop-opacity": 0 });
+  const blush = cheeks.map(([cx, cy, rx, ry]) => svg(head, "ellipse", { cx, cy, rx, ry, fill: `url(#${id}-flush)` }));
+  const drawnBlush = image(head);
+  const tearInk = svg(defs, "linearGradient", { id: id + "-tear", x2: "0%", y2: "100%" });
+  svg(tearInk, "stop", { offset: 0, "stop-color": "#78c3ff", "stop-opacity": 0.95 });
+  svg(tearInk, "stop", { offset: 1, "stop-color": "#78c3ff", "stop-opacity": 0.3 });
+  const tears = svg(head, "path", { fill: `url(#${id}-tear)` });
+  const lidY = Math.max(...EYE.map((e) => e.ball[3])) - 6;
+  const streams = (t) => tearsAt.map(({ at, k, end }, i) => {
+    const [x0, , x1] = EYE[i].ball, ew = x1 - x0, w = ew * k, x = x0 + ew * at, y0 = lidY, y1 = Math.min(end, y0 + 110);
+    const wob = 4 * Math.sin(t * 6 + i);
+    return `M${f12(x - w * 0.15)} ${f12(y0)}C${f12(x - w * 0.5 + wob)} ${f12(y0 + 25)} ${f12(x - w * 0.55 + wob)} ${f12(y1 - 20)} ${f12(x - w * 0.4)} ${f12(y1)}Q${f12(x)} ${f12(y1 + 6)} ${f12(x + w * 0.4)} ${f12(y1)}C${f12(x + w * 0.55 + wob)} ${f12(y1 - 20)} ${f12(x + w * 0.5 + wob)} ${f12(y0 + 25)} ${f12(x + w * 0.15)} ${f12(y0)}Z`;
+  }).join("");
+  const [fx, fy, fw, fh] = art.face.rect;
+  const onFace = svg(defs, "mask", { id: id + "-face", maskUnits: "userSpaceOnUse", x: fx, y: fy, width: fw, height: fh });
+  onFace.style.maskType = "alpha";
+  image(onFace, art.face);
+  const eyesOn = svg(head, "g", { mask: `url(#${id}-face)` });
+  const eyes = EYE.map((e, i) => {
+    const brow = image(head, art[`neutral-brow-${e.side}`]);
+    const mask = svg(defs, "mask", { id: `${id}-ball-${i}`, maskUnits: "userSpaceOnUse", x: e.ball[0] - 20, y: e.ball[1] - 20, width: e.ball[2] - e.ball[0] + 40, height: e.ball[3] - e.ball[1] + 40 });
+    mask.style.maskType = "alpha";
+    image(mask, e.layer("ball"));
+    const clip = svg(defs, "clipPath", { id: `${id}-lid-${i}`, clipPathUnits: "userSpaceOnUse" });
+    const lid = svg(clip, "path");
+    const group = svg(eyesOn, "g");
+    const crease = image(group, e.layer("crease"));
+    const open = svg(group, "g");
+    const inner = svg(svg(open, "g", { mask: `url(#${id}-ball-${i})` }), "g", { "clip-path": `url(#${id}-lid-${i})` });
+    image(inner, e.layer("ball"));
+    const iris = image(inner, e.layer("iris"));
+    const hl = image(inner, e.layer("hl"));
+    const glint = svg(inner, "g", { fill: "#fff", opacity: 0 });
+    const stars = [[-0.16, -0.2, 24], [0.2, 0.2, 13]].map(() => svg(glint, "path", { d: "M0 -1Q.28 -.28 1 0Q.28 .28 0 1Q-.28 .28 -1 0Q-.28 -.28 0 -1Z" }));
+    const lash = image(open, e.layer("lash"));
+    const drawn = image(group);
+    return { ...e, brow, browOver: null, group, open, lid, crease, irisEl: iris, hlEl: hl, glint, stars, lashEl: lash, drawn };
+  });
+  const mouth = image(head);
+  const line = svg(head, "path", { fill: "none", stroke: art.ink, "stroke-width": 3.6, "stroke-linecap": "round", visibility: "hidden" });
+  const [mx, my, mw, mh] = art["neutral-mouth"].rect;
+  const mouthAt = [mx + mw / 2, my + mh / 2];
+  const hlNow = { scale: 1, alpha: 1, quiver: 0 };
+  const browNow = [[0, 0, 0], [0, 0, 0]];
+  let browOver = 0, flashAt = -Infinity, talkedAt = -Infinity, lastT = null;
+  function wholeEye(face, fc, feature, shut) {
+    if ((face === "surprised" || fc.wide) && feature.shape === "ring") return "wide";
+    if (DRAWN[face] && (feature.shape === "ring" || feature.shape === "lid")) return shut > 0.55 ? "closed" : DRAWN[face][0];
+    return SHAPES[feature.shape];
+  }
+  function draw(fc, frame) {
+    const t = frame.t, face = frame.face || "neutral";
+    const dt = lastT === null ? 0 : clamp3(t - lastT, 0, 0.1);
+    lastT = t;
+    const shut = clamp3(Math.max(frame.blink || 0, frame.eyeClose || 0), 0, 1);
+    const drop = (frame.pitch || 0) * 22;
+    const lx = clamp3(frame.look[0], -6, 6), ly = clamp3(frame.look[1], -5, 5);
+    const tilt = fc.brows === "angry" ? 0.2 : fc.brows === "sad" ? -0.16 : 0;
+    const mood = HL_MOOD[face] || {};
+    hlNow.scale = lerp3(hlNow.scale, mood.scale ?? 1, ease3(6, dt));
+    hlNow.alpha = lerp3(hlNow.alpha, mood.alpha ?? 1, ease3(6, dt));
+    hlNow.quiver = lerp3(hlNow.quiver, mood.quiver ?? 0, ease3(6, dt));
+    const sets = fc.eyes.map((feature) => wholeEye(face, fc, feature, shut));
+    const strokes = sets[0] && sets[0] === sets[1] ? art[`${sets[0]}-blush`] : void 0;
+    setSprite(drawnBlush, strokes);
+    drawnBlush.setAttribute("transform", `translate(0 ${f12(drop)})`);
+    blush.forEach((el) => el.setAttribute("opacity", strokes ? 0 : (0.55 * (fc.blush || 0)).toFixed(2)));
+    tears.setAttribute("d", fc.streams ? streams(t) : "");
+    eyes.forEach((eye, i) => {
+      const feature = fc.eyes[i], set2 = sets[i];
+      eye.group.setAttribute("transform", `translate(0 ${f12(drop)})`);
+      eye.open.style.display = set2 ? "none" : "";
+      if (set2) eye.crease.setAttribute("opacity", 0);
+      if (set2) {
+        const texture = art[`${set2}-${eye.side}`];
+        setSprite(eye.drawn, texture);
+        const [x, y, width, height] = texture.rect, [cx, cy] = texture.pivot ?? [x + width / 2, y + height / 2];
+        let sx2 = 1, sy2 = 1, rot2 = 0;
+        if (set2 === "squeeze") sx2 = sy2 = 1 + 0.03 * Math.sin(t * 22 + i);
+        else if (set2 === "love") sx2 = sy2 = 0.94 + 0.06 * (feature.s ?? 1) / 0.8;
+        else if (set2 === "dizzy") rot2 = (feature.rot || 0) * 0.6 * 180 / Math.PI % 360;
+        else if (DRAWN[face]?.[0] === set2) sy2 = 1 - shut;
+        else sy2 = 1 - 0.85 * (frame.eyeClose || 0);
+        eye.drawn.setAttribute("transform", `translate(${f12(cx)} ${f12(cy)}) rotate(${f12(rot2)}) scale(${sx2.toFixed(3)} ${sy2.toFixed(3)}) translate(${f12(-cx)} ${f12(-cy)})`);
+      } else {
+        setSprite(eye.drawn, void 0);
+        const side = i ? -1 : 1;
+        const open = (feature.shape === "ring" ? clamp3(feature.ry / feature.rx, 0, 1) * (tilt ? 0.8 : 1) : clamp3(feature.ry / 16, 0, 1)) * (1 - shut);
+        const gx = i ? 0.35 : 1;
+        const ix = clamp3(clamp3((lx + (feature.dx || 0)) * gx, -6 * gx, 6 * gx) * K, eye.room[0], eye.room[1]);
+        const iy = Math.min((clamp3(ly * 0.7 + (feature.dy || 0) * 0.7, -3.5, 3.5) + (feature.shape === "lid" ? 3 : 0)) * K, eye.room[2]);
+        const closing = (1 - clamp3(open, 0, 1)) * eye.travel, d = closing * LID_SHARE, rise = closing * (1 - LID_SHARE), tn = Math.tan(tilt * side);
+        const [x0, y0, x1, y1] = eye.ball;
+        const lidAt = (x) => poly2(eye.lidFit, clamp3(x, x0, x1)) + d + tn * (x - eye.cx);
+        const rimAt = (x) => poly2(eye.rimFit, clamp3(x, x0, x1)) - rise + tn * (x - eye.cx) + 4 * clamp3(open, 0, 1);
+        let path = "";
+        for (let x = x0 - 20; x <= x1 + 20; x += 4) path += `${path ? "L" : "M"}${f12(x)} ${f12(lidAt(x) - 1)}`;
+        for (let x = x1 + 20; x >= x0 - 20; x -= 4) path += `L${f12(x)} ${f12(Math.max(rimAt(x), lidAt(x) - 1))}`;
+        eye.lid.setAttribute("d", path + "Z");
+        eye.crease.setAttribute("transform", `translate(0 ${f12(d * 0.75)})`);
+        eye.crease.setAttribute("opacity", clamp3(open * 4, 0, 1).toFixed(2));
+        eye.irisEl.setAttribute("transform", `translate(${ix.toFixed(2)} ${iy.toFixed(2)})`);
+        const [hx, hy, hw, hh] = eye.hl, ph = i ? 1.7 : 0, q = hlNow.quiver < 0.01 ? 0 : hlNow.quiver;
+        const cx = hx + ix + q * 0.8 * Math.sin(t * 29 + ph) * gx, h = hh * hlNow.scale;
+        let cy = hy + iy + q * 0.6 * Math.sin(t * 37 + ph);
+        const under = lidAt(cx) + 2;
+        if (cy - h / 2 < under) cy = Math.max(cy, Math.min(under + h / 2, eye.irisMid[1] + iy));
+        eye.hlEl.setAttribute("transform", `translate(${f12(cx)} ${f12(cy)}) scale(${hlNow.scale.toFixed(3)}) translate(${f12(-hx)} ${f12(-hy)})`);
+        eye.hlEl.setAttribute("opacity", hlNow.alpha.toFixed(2));
+        eye.glint.setAttribute("opacity", fc.sparkle ? 1 : 0);
+        if (fc.sparkle) eye.stars.forEach((star, j) => {
+          const [fx2, fy2, r] = [[-0.16, -0.2, 24], [0.2, 0.2, 13]][j];
+          const R = r * K * (0.8 + 0.3 * Math.sin(t * 7 + j * 2 + i));
+          star.setAttribute("transform", `translate(${f12(eye.irisMid[0] + ix + fx2 * eye.iris[0])} ${f12(eye.irisMid[1] + iy + fy2 * eye.iris[1])}) scale(${f12(R * (i ? 0.6 : 1))} ${f12(R)})`);
+        });
+        eye.lashEl.setAttribute("transform", `translate(${f12(eye.cx)} ${f12(eye.cy + d)}) rotate(${f12(tilt * side * 180 / Math.PI)}) scale(1 ${(0.55 + 0.45 * clamp3(open, 0, 1)).toFixed(3)}) translate(${f12(-eye.cx)} ${f12(-eye.cy)})`);
+      }
+    });
+    if ((frame.talk || 0) > 0.2) {
+      if (t - talkedAt > 0.8 || t - flashAt > 2.5 && Math.random() < dt * 0.4) flashAt = t;
+      talkedAt = t;
+    }
+    const ft = (t - flashAt) / 0.5, flash = ft >= 0 && ft < 1 && !BROW_STILL.has(face) ? 7 * Math.sin(Math.PI * ft) ** 2 : 0;
+    const pose = BROW[face] || both(0), rate = BROW_RATE[face] || 9;
+    eyes.forEach((eye, i) => {
+      const now = browNow[i];
+      now[0] = lerp3(now[0], pose[i][0] + flash - 2 * (frame.blink || 0), ease3(rate, dt));
+      for (let j = 1; j < 3; j++) now[j] = lerp3(now[j], pose[i][j], ease3(rate * 0.75, dt));
+      if (!i) browOver = lerp3(browOver, BROW_OVER.has(face) ? 1 : 0, ease3(14, dt));
+      const [bx, by, bw, bh] = art[`neutral-brow-${eye.side}`].rect, toNose = i ? -1 : 1;
+      const turn = -toNose * Math.atan2(now[1], WHALE_BROW[i]) * 180 / Math.PI;
+      const mx2 = bx + bw / 2, my2 = by + bh / 2;
+      const move = `translate(${f12(now[2] * toNose)} ${f12(drop * 0.8 - now[0])}) rotate(${f12(turn)} ${f12(mx2)} ${f12(my2)}) translate(0 ${f12(my2)}) scale(1 ${(1 - 2 * browOver).toFixed(3)}) translate(0 ${f12(-my2)})`;
+      for (const el of [eye.brow, eye.browOver]) if (el) el.setAttribute("transform", move);
+    });
+    const talk = (frame.talk || 0) * (0.45 + 0.45 * Math.abs(Math.sin(t * 17)));
+    const yawn2 = face === "sleepy" || face === "waking" ? clamp3((Math.max(...fc.gap) - 50) / 14, 0, 1) : 0;
+    const gape = Math.max(talk, yawn2);
+    const m = DRAWN[face]?.[1] ?? MOUTH[face] ?? "neutral";
+    let set = null, sx = 1, sy = 1, bend = null;
+    if (gape > 0.12) {
+      set = face === "surprised" ? "wide" : "happy";
+      sx = 0.85 + 0.15 * gape;
+      sy = 0.35 + 0.65 * gape;
+    } else if (typeof m === "number") bend = m;
+    else if (Array.isArray(m)) {
+      set = m[0];
+      sx = sy = m[1];
+    } else set = m;
+    setSprite(mouth, set ? art[`${set}-mouth`] : void 0);
+    if (set) {
+      const [x, y, width, height] = art[`${set}-mouth`].rect, cx = x + width / 2, cy = gape > 0.12 ? mouthAt[1] : y + height / 2;
+      mouth.setAttribute("transform", `translate(0 ${f12(drop)}) translate(${f12(cx)} ${f12(cy)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${f12(-cx)} ${f12(-cy)})`);
+    }
+    line.setAttribute("visibility", bend === null ? "hidden" : "visible");
+    if (bend !== null) {
+      const [cx, cy] = mouthAt, w = 9 * K;
+      line.setAttribute("d", `M${f12(cx - w)} ${f12(cy - bend * 3 * K + drop)}Q${f12(cx)} ${f12(cy + bend * 5 * K + drop)} ${f12(cx + w)} ${f12(cy - bend * 3 * K + drop)}`);
+    }
+  }
+  draw.finish = (parent) => {
+    for (const eye of eyes) {
+      eye.browOver = image(parent, art[`neutral-brow-${eye.side}`]);
+      eye.browOver.setAttribute("opacity", 0.55);
+    }
+  };
+  return draw;
+}
+
+// vendor/kitten/figure.js
+var NS = "http://www.w3.org/2000/svg";
+var ACCENT = "#7b6cf6";
+var FOOT = [622, 1352];
+var SCALE = 0.19;
+var toLogo = (x, y) => [128 + (x - FOOT[0]) * SCALE, 256 + (y - FOOT[1]) * SCALE];
+var clamp4 = (x, a, b) => Math.min(b, Math.max(a, x));
+var rot = (angle, x, y) => `rotate(${angle.toFixed(2)} ${x} ${y})`;
+var translate = (x, y) => `translate(${x.toFixed(2)} ${y.toFixed(2)})`;
+var NECK = [650, 845];
+var WAIST = [630, 1030];
+var SKIRT_TOP = [620, 1005];
+var HAIR = [650, 600];
+var SHOULDER_NEAR = [535, 917];
+var SHOULDER_FAR = [720, 905];
+var TAIL_BASE = [480, 1165];
+var HIP_Y = 1180;
+var LEG_DX = [34, 7];
+var SPRINGY = { "ear-near": { pivot: [440, 470], gain: 0.5 }, "ear-far": { pivot: [730, 400], gain: 0.4 }, ahoge: { pivot: [605, 330], gain: 1 } };
+var SIT_DROP = 119;
+var GESTURES = ["nod", "shake", "wave", "bow"];
+var smooth3 = (a, b, x) => {
+  const k = clamp4((x - a) / (b - a), 0, 1);
+  return k * k * (3 - 2 * k);
+};
+var lerp4 = (a, b, k) => a + (b - a) * k;
+var ease4 = (rate, dt) => 1 - Math.exp(-rate * dt);
+function spring2(k, c, lim = Infinity) {
+  return {
+    x: 0,
+    v: 0,
+    step(target, dt) {
+      if (!Number.isFinite(target) || !Number.isFinite(dt)) return this.x;
+      this.v += ((target - this.x) * k - this.v * c) * dt;
+      this.x += this.v * dt;
+      if (Math.abs(this.x) > lim) {
+        this.x = Math.sign(this.x) * lim;
+        this.v = 0;
+      }
+      return this.x;
+    }
+  };
+}
+var HEAD_TILT = { shy: 7, thinking: -8, smug: -6, pout: -4, confused: -7, worried: 3, cry: 4 };
+var HEAD_PITCH = { sad: 0.35, cry: 0.45, worried: 0.15 };
+var EAR_POSE = { sad: 14, cry: 16, worried: 9, scared: 12, shy: 6, sleepy: 8, sleep: 12, surprised: -6, excited: -5, angry: 5 };
+function armPose(face, mode, t, { sit, held, active, run, shiver, modeT }) {
+  let aN = 0, aF = 0, swing = active ? 1 : 0;
+  if (mode === "air") {
+    aN = 40;
+    aF = -30;
+  }
+  if (held) {
+    aN = (70 + 16 * Math.sin(t * 13)) * 0.55;
+    aF = (-45 - 12 * Math.sin(t * 13 + 1.3)) * 0.55;
+  }
+  if (sit > 0.5 && !active) {
+    aN = lerp4(aN, -4, sit);
+    aF = lerp4(aF, -6, sit);
+  }
+  if (face === "happy" || face === "love") {
+    aN += 12 + 5 * Math.sin(t * 8);
+    aF -= 8 + 4 * Math.sin(t * 8);
+  }
+  if (face === "angry") {
+    aN = 20 + 3 * Math.sin(t * 30);
+    aF = -18 - 3 * Math.sin(t * 30);
+    swing = 0;
+  }
+  if (face === "determined") {
+    aN = 14;
+    aF = -10;
+    swing = 0;
+  }
+  if (face === "excited") {
+    aN += 18;
+    aF -= 12;
+  }
+  if (mode === "dance") {
+    const b = Math.sin((modeT || 0) * Math.PI * 2 * 1.1);
+    aN = 16 + 24 * Math.max(0, b);
+    aF = -8 - 22 * Math.max(0, -b);
+  }
+  if (run > 1e-3) {
+    aN = lerp4(aN, 38, run);
+    aF = lerp4(aF, 32, run);
+  }
+  if (shiver) {
+    aN = lerp4(aN, -10, shiver);
+    aF = lerp4(aF, 8, shiver);
+  }
+  return [aN, aF, swing];
+}
+var f13 = (v) => v.toFixed(1);
+var INK = "#2a2346";
+var MARK = { orbit: toLogo(672, 315), orbitR: [284 * SCALE, 46 * SCALE], listen: toLogo(1053, 655), think: toLogo(1026, 380), sweat: toLogo(971, 536), anger: toLogo(952, 416), sign: toLogo(1044, 288) };
+function drawMarks(fc, t, facing) {
+  let s = "";
+  const upright = (x, y) => `translate(${f13(x)} ${f13(y)}) scale(${facing < 0 ? -1 : 1} 1)`;
+  if (fc.orbit) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 3.2 + i * 2.094, sn = Math.sin(a);
+      s += `<path fill="#ffd23f" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round" opacity="${sn < 0 ? 0.55 : 1}" transform="translate(${f13(MARK.orbit[0] + MARK.orbitR[0] * Math.cos(a))} ${f13(MARK.orbit[1] + MARK.orbitR[1] * sn)}) scale(${sn < 0 ? 0.7 : 1})" d="M0 -7L2 -2L7 -2L3 1L4.5 6.5L0 3.3L-4.5 6.5L-3 1L-7 -2L-2 -2Z"/>`;
+    }
+  }
+  if (fc.listen) {
+    for (let i = 0; i < 3; i++) {
+      const p = (t * 0.9 + i / 3) % 1, r = 36 - 24 * p, [cx, cy] = MARK.listen;
+      s += `<path fill="none" stroke="${ACCENT}" stroke-width="5" stroke-linecap="round" opacity="${f13(Math.sin(Math.PI * p))}" d="M${f13(cx + r * Math.cos(-0.55))} ${f13(cy + r * Math.sin(-0.55))}A${f13(r)} ${f13(r)} 0 0 1 ${f13(cx + r * Math.cos(0.55))} ${f13(cy + r * Math.sin(0.55))}"/>`;
+    }
+  }
+  if (fc.think) {
+    for (let i = 0; i < 3; i++) {
+      const k = (t * 0.8 + i / 3) % 1;
+      s += `<circle fill="#f3f0ff" stroke="${ACCENT}" stroke-width="3" cx="${f13(MARK.think[0] + 10 * i)}" cy="${f13(MARK.think[1] - 20 * i - 6 * k)}" r="${4 + 3 * i}" opacity="${f13(0.4 + 0.6 * Math.sin(Math.PI * k))}"/>`;
+    }
+  }
+  if (fc.sweat) {
+    s += `<path fill="#8fd0ff" stroke="#2f5fae" stroke-width="1.4" transform="translate(${f13(MARK.sweat[0])} ${f13(MARK.sweat[1] + 3 * Math.sin(t * 7))}) scale(1.4)" d="M0 -9C4 -3 6 0 6 3.5A6 6 0 0 1 -6 3.5C-6 0 -4 -3 0 -9Z"/>`;
+  }
+  if (fc.anger) {
+    s += `<g transform="translate(${f13(MARK.anger[0])} ${f13(MARK.anger[1])}) scale(${f13(1 + 0.12 * Math.sin(t * 10))})" fill="none" stroke="#e5484d" stroke-width="5" stroke-linecap="round"><path d="M-11 -3Q-3 -3 -3 -11M3 -11Q3 -3 11 -3M11 3Q3 3 3 11M-3 11Q-3 3 -11 3"/></g>`;
+  }
+  if (fc.bang) {
+    s += `<g transform="${upright(...MARK.sign)}"><path fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round" d="M0 -16V3"/><circle fill="${INK}" cx="0" cy="14" r="4.5"/></g>`;
+  }
+  if (fc.question) {
+    s += `<g transform="${upright(...MARK.sign)} scale(${f13(1 + 0.06 * Math.sin(t * 3))})"><path fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" d="M-8 -9Q-8 -19 0 -19Q9 -19 9 -11Q9 -4 0 -1V4"/><circle fill="${INK}" cx="0" cy="14" r="4.5"/></g>`;
+  }
+  return s;
+}
+function node(parent, tag, attrs = {}) {
+  const n = parent.ownerDocument.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  parent.append(n);
+  return n;
+}
+async function createKittenBody(_base, { model, scheme, kit, host, asset, loadImage: loadImage2 }) {
+  const textures = await Promise.all(Object.entries({ ...model.parts, ...model.features }).map(async ([id, rect]) => {
+    const href = asset(`tex/${id}.png`);
+    await loadImage2(href);
+    return [id, { rect, href }];
+  }));
+  const byId = Object.fromEntries(textures);
+  for (const [id, pivot] of Object.entries(model.pivots ?? {})) byId[id].pivot = pivot;
+  byId.eyes = model.eyes;
+  byId.ink = model.mouthInk;
+  const legPivots = [byId["leg-near"].rect[0] + 59 + LEG_DX[0], byId["leg-far"].rect[0] + 60 + LEG_DX[1]];
+  let drawing;
+  const schemes = model.schemes ?? [{ id: "original" }];
+  const schemeOf = (id) => schemes.find((sc) => sc.id === String(id ?? "").split("-")[0]) ?? schemes[0];
+  let current = schemes[0], asked = 0, stale = false, covered = 0;
+  const covers = [];
+  async function setScheme(id) {
+    const turn = ++asked;
+    const next = schemeOf(id), own = new Set(next.tex ?? []);
+    const hrefs = Object.fromEntries(Object.keys(byId).filter((k) => byId[k]?.rect).map((k) => [k, asset(own.has(k) ? `schemes/${next.id}/tex/${k}.png` : `tex/${k}.png`)]));
+    await Promise.all([...own].map((k) => loadImage2(hrefs[k])));
+    if (turn !== asked) return;
+    for (const [k, href] of Object.entries(hrefs)) byId[k].href = href;
+    current = next;
+    stale = true;
+  }
+  const ease_ = { pitch: 0, run: 0, swing: 0, ears: 0, lastT: null, root: {}, twitchAt: 3, twitchSide: 0 };
+  const springs = {
+    head: spring2(70, 10, 16),
+    skirt: spring2(100, 9, 1.6),
+    flare: spring2(90, 10, 1.1),
+    hair: spring2(55, 7, 1.8),
+    armN: spring2(60, 9, 125),
+    armF: spring2(60, 9, 95),
+    tail: spring2(30, 3.2, 40),
+    ...Object.fromEntries(Object.keys(SPRINGY).map((id) => [id, spring2(80, 6, 25)]))
+  };
+  function mount(pet) {
+    const rig = node(pet, "g", { "data-gemini-rig": "1" });
+    function sprite(parent, id) {
+      const { rect: [x, y, width, height], href } = byId[id];
+      return node(parent, "image", { x, y, width, height, href, "data-part": id });
+    }
+    const hair = sprite(rig, "hair-back");
+    const tail = sprite(rig, "tail");
+    const far = sprite(rig, "arm-far");
+    const legs = [sprite(rig, "leg-near"), sprite(rig, "leg-far")];
+    rig.insertBefore(legs[1], legs[0]);
+    const skirt = sprite(rig, "skirt");
+    const torso = sprite(rig, "torso");
+    const seat = sprite(rig, "skirt-sit");
+    const near = sprite(rig, "arm-near");
+    const head = node(rig, "g");
+    sprite(head, "face");
+    const face = drawFace(head, byId);
+    const springy = Object.fromEntries(Object.keys(SPRINGY).map((id) => [id, sprite(head, id)]));
+    const bun = sprite(head, "bun-near");
+    sprite(head, "bangs");
+    face.finish(head);
+    sprite(head, "star");
+    const fx = node(head, "g", { transform: `translate(${FOOT[0]} ${FOOT[1]}) scale(${(1 / SCALE).toFixed(4)}) translate(-128 -256)` });
+    const nearUp = sprite(rig, "arm-near");
+    drawing = { pet, rig, hair, tail, legs, skirt, seat, far, torso, near, nearUp, head, face, springy, bun, fx, fxWas: "" };
+  }
+  const [hx0, hy0] = toLogo(130, 88), [hx1] = toLogo(978, 0), [tx0] = toLogo(48, 0);
+  const eye = (id) => {
+    const [x, y, w, h] = byId[id].rect;
+    return toLogo(x + w / 2, y + h * 0.55);
+  };
+  const [gn, gf] = [eye("neutral-near"), eye("neutral-far")];
+  const chin = toLogo(0, byId.face.rect[1] + byId.face.rect[3] + 8)[1];
+  const figure = {
+    get colors() {
+      return { z: current.accent ?? ACCENT };
+    },
+    setScheme,
+    extent: [Math.min(hx0, tx0), hy0, hx1, 256],
+    // head, body and feet: middles and radii in master px
+    hits: [[...toLogo(650, 590), 303 * SCALE], [...toLogo(625, 1010), 202 * SCALE], [...toLogo(600, 1260), 119 * SCALE]],
+    anchors: {
+      gaze: [(gn[0] + gf[0]) / 2, (gn[1] + gf[1]) / 2],
+      tear: [gn[0] + 28 * SCALE, gn[1] + 64 * SCALE],
+      tears: [[gn[0], chin], [gf[0], chin]],
+      z: toLogo(971, 315),
+      hearts: [...[toLogo(470, 0)[0], toLogo(790, 0)[0]], toLogo(0, 1e3)[1]],
+      bubble: [toLogo(640, 0)[0], toLogo(0, 300)[1]]
+    },
+    gestures: GESTURES,
+    groupTilt(mode, tilt, lean) {
+      if (["air", "drag", "land", "crouch", "dance"].includes(mode)) return tilt + lean;
+      return mode === "run" ? lean * 0.67 : lean * 0.22;
+    },
+    draw(pet, fc, frame) {
+      if (stale && drawing?.pet === pet) {
+        const old = drawing.rig;
+        mount(pet);
+        pet.insertBefore(drawing.rig, old);
+        covers.push(old);
+        covered = 3;
+      } else if (covers.length && !--covered) {
+        for (const old of covers.splice(0)) old.remove();
+      }
+      stale = false;
+      if (drawing?.pet !== pet) mount(pet);
+      const { t, sit, look, mode, swing, gesture } = frame;
+      const face = frame.face || "neutral";
+      const dt = ease_.lastT == null ? 1 / 60 : clamp4(t - ease_.lastT, 0, 0.05);
+      ease_.lastT = t;
+      const held = mode === "drag", active = mode === "walk" || mode === "run";
+      const type = gesture?.kind, k = gesture?.k ?? 0;
+      const pulse = kit.envelope(k, 0.18, 0.79);
+      const wave = type === "wave" ? pulse : 0;
+      const bow = type === "bow" ? pulse : 0;
+      const flap = type === "flap" ? kit.envelope(k, 0.05, 0.75) : 0;
+      const shiverK = type === "shiver" ? kit.envelope(k, 0.08, 0.85) : 0;
+      const nod = type === "nod" ? 8 * Math.sin(k * Math.PI * 2) ** 2 * (1 - k) : 0;
+      const shake = type === "shake" ? 5 * Math.sin(k * 21) * pulse : 0;
+      const down = sit * SIT_DROP + (active ? clamp4(frame.low, -5, 7) * 2 : 0);
+      ease_.pitch = lerp4(ease_.pitch, (HEAD_PITCH[face] || 0) + (mode === "sleep" ? 0.5 : 0), ease4(5, dt));
+      ease_.run = lerp4(ease_.run, mode === "run" ? 1 : 0, ease4(6, dt));
+      const [aN, aF, armSwing] = armPose(face, mode, t, { sit, held, active, run: ease_.run, shiver: shiverK, modeT: frame.modeT });
+      const headTilt = springs.head.step(look[0] * 0.46 + look[1] * 0.35 + Math.sin(t * 1.55) * 0.9 + (HEAD_TILT[face] || 0) + (mode === "sleep" ? 9 : 0) + (face === "dizzy" ? 3 * Math.sin(t * 4.5) : 0) + (held ? swing * 0.23 : 0), dt);
+      const headAngle = headTilt + nod + shake + bow * 9 + wave * 4;
+      const vel = (key, x) => {
+        const was = ease_.root[key] ?? x;
+        ease_.root[key] = x;
+        return (x - was) / Math.max(dt, 1e-3);
+      };
+      const sway = clamp4(swing / 26, -1.6, 1.6);
+      const root = (frame.groupRot || 0) * (frame.facing || 1) + headAngle + bow * 20;
+      const tiltVel = vel("tilt", root);
+      const hairLag = springs.hair.step(sway * 1.1 - tiltVel * 4e-3 + (active ? -0.25 : 0) - (mode === "run" ? 0.5 : 0), dt);
+      const legA = frame.legs.map((l) => -Math.atan2(l[2] - l[0], Math.max(4, l[3] - l[1])) * 180 / Math.PI);
+      ease_.swing = lerp4(ease_.swing, armSwing, ease4(8, dt));
+      const gait = ease_.swing * (1 - ease_.run) * (1 - wave) * (1 - shiverK) * 0.5;
+      const lift = smooth3(0, 0.3, wave), raised = smooth3(0.25, 0.38, wave);
+      const nearAngle = springs.armN.step(lerp4(aN, 112, lift), dt) - legA[0] * gait + shiverK * 1.4 * Math.sin(t * 47) + flap * 9 * Math.sin(t * 24) - bow * 9 + 11 * Math.sin(k * 29) * wave;
+      const farAngle = springs.armF.step(aF, dt) - legA[1] * gait - shiverK * 1.2 * Math.sin(t * 43 + 1) - flap * 9 * Math.sin(t * 24 + 1);
+      const upper = `${translate(0, down)} ${rot(bow * 20, ...WAIST)}`;
+      const plop = Math.sin(Math.PI * smooth3(0.3, 0.8, sit));
+      const squash = `translate(${FOOT[0]} ${FOOT[1]}) scale(${(1 + 0.04 * plop).toFixed(4)} ${(1 - 0.05 * plop).toFixed(4)}) translate(${-FOOT[0]} ${-FOOT[1]})`;
+      drawing.rig.setAttribute("transform", `translate(128 256) scale(${SCALE}) translate(${-FOOT[0]} ${-FOOT[1]}) ${squash}`);
+      drawing.head.setAttribute("transform", `${upper} ${rot(headAngle, ...NECK)}`);
+      drawing.hair.setAttribute("transform", `${upper} ${rot(headAngle, ...NECK)} ${rot(hairLag * 0.5 + Math.sin(t * 2.2) * 0.35, ...HAIR)}`);
+      drawing.bun.setAttribute("transform", rot(hairLag * 0.5 + Math.sin(t * 2.2) * 0.35, ...HAIR));
+      drawing.torso.setAttribute("transform", upper);
+      ease_.ears = lerp4(ease_.ears, (EAR_POSE[face] || 0) + (held ? 8 : 0), ease4(6, dt));
+      if (t > ease_.twitchAt) {
+        ease_.twitchAt = t + 2.5 + Math.random() * 4;
+        ease_.twitchSide = Math.random() < 0.5 ? 0 : 1;
+        ease_.twitchT = t;
+      }
+      const tw = ease_.twitchT == null ? 0 : Math.max(0, 1 - (t - ease_.twitchT) / 0.25);
+      const twitch = 9 * Math.sin(Math.PI * (1 - tw)) * (tw > 0 ? 1 : 0);
+      for (const [id, el] of Object.entries(drawing.springy)) {
+        const { pivot: [px, py], gain } = SPRINGY[id];
+        const lag = springs[id].step((-tiltVel * 0.05 - sway * 6) * gain, dt);
+        let a = lag;
+        if (id === "ahoge") a += Math.sin(t * 2.1) * 4 + (active ? 5 * Math.sin(t * 9) : 0);
+        else {
+          const side = id === "ear-near" ? -1 : 1;
+          a += side * (ease_.ears + (ease_.twitchSide === (id === "ear-near" ? 0 : 1) ? twitch : 0));
+        }
+        if (id !== "ahoge") a = clamp4(a, -28, 28);
+        if (id === "ear-near") a = clamp4(a - 4, -28, 0);
+        el.setAttribute("transform", rot(a, px, py));
+      }
+      const lowV = vel("low", frame.low || 0);
+      const skirtSway = springs.skirt.step(sway * 0.8 + (active ? -0.2 : 0), dt);
+      const flare = springs.flare.step((mode === "air" || held ? 0.8 : 0) + clamp4(-lowV * 0.01, -0.3, 0.6), dt);
+      const spread = 1 + 0.06 * flare;
+      const seated = smooth3(0.44, 0.54, sit), standing = 1 - smooth3(0.42, 0.52, sit);
+      drawing.skirt.setAttribute("opacity", (1 - seated).toFixed(3));
+      drawing.seat.setAttribute("opacity", seated.toFixed(3));
+      drawing.seat.setAttribute("transform", translate(0, down));
+      drawing.skirt.setAttribute("transform", `${translate(0, down)} ${rot(swing * 0.11 + skirtSway * 3, ...SKIRT_TOP)} translate(${SKIRT_TOP[0]} ${SKIRT_TOP[1]}) scale(${spread.toFixed(4)} ${(1 - 0.03 * flare).toFixed(4)}) translate(${-SKIRT_TOP[0]} ${-SKIRT_TOP[1]})`);
+      const mood = { happy: -10, love: -10, excited: -14, sad: 12, cry: 14, scared: 16, worried: 8 }[face] || 0;
+      const tailA = springs.tail.step(sway * 12 + (active ? 6 * Math.sin(t * 7) : 0) + mood, dt) + 6 * Math.sin(t * 1.3) + 2.5 * Math.sin(t * 2.7);
+      drawing.tail.setAttribute("transform", `${translate(0, down)} ${rot(tailA - 8 * sit, ...TAIL_BASE)}`);
+      drawing.far.setAttribute("transform", `${upper} ${rot(farAngle, ...SHOULDER_FAR)}`);
+      const armUp = `${upper} ${translate(16 * lift, -22 * lift)} ${rot(nearAngle, ...SHOULDER_NEAR)}`;
+      drawing.near.setAttribute("transform", armUp);
+      drawing.nearUp.setAttribute("transform", armUp);
+      drawing.near.setAttribute("opacity", 1 - raised);
+      drawing.nearUp.setAttribute("opacity", raised);
+      drawing.legs.forEach((leg, i) => {
+        leg.setAttribute("opacity", standing.toFixed(3));
+        const [lx, ly, fx, fy] = frame.legs[i];
+        const a = clamp4(-Math.atan2(fx - lx, Math.max(24, fy - ly)) * 180 / Math.PI, -23, 23);
+        const lift2 = clamp4((fy - kit.STAND[i][3]) * 2.2, -53, 18);
+        const [, top, , h] = byId[i ? "leg-far" : "leg-near"].rect, sole = top + h;
+        const give = clamp4(1 - sit * SIT_DROP / h, 0.5, 1);
+        leg.setAttribute("transform", `${translate(LEG_DX[i], lift2)} ${rot(a, legPivots[i] - LEG_DX[i], HIP_Y)} translate(0 ${sole}) scale(1 ${give.toFixed(4)}) translate(0 ${-sole})`);
+      });
+      drawing.face(fc, { ...frame, pitch: ease_.pitch + nod / 8 * 0.6 });
+      const marks = drawMarks(fc, t, frame.facing || 1);
+      if (marks !== drawing.fxWas) {
+        drawing.fx.innerHTML = marks;
+        drawing.fxWas = marks;
+      }
+    }
+  };
+  if (scheme) await setScheme(scheme);
+  return kit.createBody(host, { figure });
+}
+
 // src/widget.js
 var STAGE_ID = "koda-pet-stage";
 var GRAB_CLASS = "koda-pet-grab";
 var DRESS_KEY = "koda-pet.dress";
 var OUTFITS = ["maid", "cape", "crew"];
+var KITTEN_SCHEMES = ["original", "deepseek", "gemini", "claude", "chatgpt"];
 var STEP_MS = 50;
 var TEXT_PAUSE = { ",": 5, "，": 5, "、": 5, ";": 6, "；": 6, ":": 6, "：": 6, ".": 9, "。": 9, "!": 9, "！": 9, "?": 9, "？": 9, "…": 4, "~": 3, "～": 3 };
 var ALPHABET = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\s'’-]/u;
 var textSteps = (ch) => TEXT_PAUSE[ch] ?? (ALPHABET.test(ch) ? 0.4 : 1);
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+var PET_DEFS = {
+  whale: {
+    id: "whale",
+    label: "大肥鱼",
+    root: "assets/whale/",
+    stageId: STAGE_ID,
+    dressKey: DRESS_KEY,
+    defaultDress: "deepseek-maid",
+    accentFallback: "#4d6bfe",
+    greetDelay: 5200,
+    idleStart: 26e3,
+    hasOutfits: true
+  },
+  kitten: {
+    id: "kitten",
+    label: "哈基米",
+    root: "assets/kitten/",
+    stageId: "koda-pet-stage-kitten",
+    dressKey: "koda-pet.dress.kitten",
+    defaultDress: "original",
+    accentFallback: "#7b6cf6",
+    greetDelay: 9200,
+    idleStart: 41e3,
+    // 错峰:两只不同时开口
+    hasOutfits: false
+  }
+};
 var W_SCHEMES = [
-  // 命名与官网一致(品牌名,model.json 的 brand)
+  // 鲸鱼配色(命名与官网一致,model.json 的 brand)
   { id: "deepseek", label: "DeepSeek" },
   { id: "harness", label: "DeepSeek Harness" },
   { id: "chatgpt", label: "ChatGPT" },
@@ -2488,7 +3280,16 @@ var W_SCHEMES = [
   { id: "minimax", label: "MiniMax" }
 ];
 var W_OUTFITS = [{ id: "maid", label: "女仆装" }, { id: "cape", label: "冬装" }, { id: "crew", label: "麦香鱼" }];
+var KITTEN_W_SCHEMES = [
+  // 哈基米配色(model.json schemes;无服装轴)
+  { id: "original", label: "原色" },
+  { id: "deepseek", label: "DeepSeek" },
+  { id: "gemini", label: "Gemini" },
+  { id: "claude", label: "Claude" },
+  { id: "chatgpt", label: "ChatGPT" }
+];
 var DEFAULT_PERSONA = "你是一只住在网页底部的小鲸鱼女仆,正在替站主招待来访的客人。性格活泼简洁、偶尔俏皮、待人友好。规则:每次回复 1~3 句话、口语化、用访客使用的语言;不用 markdown/列表/代码块;不知道就直说;被问到网站内容、站主是谁等不知道的信息,如实说不知道,可以建议访客自己逛一逛。";
+var DEFAULT_PERSONA_KITTEN = "你是一只住在网页底部的猫娘「哈基米」,和鲸鱼女仆搭档一起招待来访的客人。性格好奇、爱撒娇、有点小傲娇。规则:每次回复 1~3 句话、口语化、用访客使用的语言;不用 markdown/列表/代码块;不知道就直说;被问到不知道的信息,如实说不知道。";
 var CHAT_PROTOCOL = "\n回复里夹带动作标记,这是你在屏幕上的身体表演(像表情包),两种写法:\n【词】或【词, 词】放在回复最开头:先做这些,再开始说话。\n<词>夹在句子中间:说到那个字时当场做,不换气泡。\n例:【开心】今天也辛苦啦!<眨眼>要不要歇一会儿?\n词表(表情几秒后回到平常的脸;动作做一下就结束):\n表情:开心、眨眼、喜欢、爱心眼、害羞、惊讶、生气、难过、伤心、犯困、思考、得意、嘟嘴、哼、担心、认真、慌张、害怕、期待、星星眼、大哭、疑惑\n动作:点头、摇头、转圈、招手、鞠躬、发抖、扑腾、激动、跳舞、摇摆、小跳、跳起来、转身、张望、坐下、睡觉、晕\n标记要贴合回复的情绪,比如:被夸→【害羞】哪、哪有啦…;被问难题→【认真】让我想想…;听到好消息→【期待, 小跳】真的吗!";
 var ACT_WORDS = {
   "开心": "happy",
@@ -2641,8 +3442,6 @@ var webglOK = (() => {
 })();
 var skip = () => matchMedia("(prefers-reduced-motion: reduce)").matches || !webglOK;
 var pageW = () => document.documentElement.clientWidth || innerWidth;
-var inited = false;
-var ctl = null;
 var loadBitmap = async (url) => {
   for (let i = 0; i < 2; i++) {
     try {
@@ -2658,15 +3457,44 @@ var loadBitmap = async (url) => {
     }
   }
 };
+var fetchT = (url, opts, ms = 3e4) => {
+  const c = new AbortController();
+  const timer = setTimeout(() => c.abort(), ms);
+  return fetch(url, { ...opts, signal: c.signal }).finally(() => clearTimeout(timer));
+};
+var readCfg = () => {
+  try {
+    return JSON.parse(localStorage.getItem(LLM_KEY) || "null");
+  } catch {
+    return null;
+  }
+};
+var instances = [];
+var activeDown = null;
+var cursorSet = false;
+var sharedInstalled = false;
 async function init(cfg = {}) {
-  if (inited) return ctl;
+  const pets = Array.isArray(cfg.pets) && cfg.pets.length ? cfg.pets : cfg.pet ? [cfg.pet] : ["whale"];
+  installShared();
+  const results = await Promise.all(pets.map((p, i) => createPetInstance(String(p), cfg, i)));
+  const ok = results.filter(Boolean);
+  const want = pets.includes("whale") ? "whale" : pets[0];
+  const primary = ok.find((x) => x.pet === want) || ok[0];
+  return primary ? primary.ctl : null;
+}
+async function createPetInstance(petType, cfg, seq) {
+  if (instances.some((x) => x.pet === petType)) return null;
+  const def = PET_DEFS[petType];
+  if (!def) {
+    console.warn("[大肥鱼] 未知宠物类型:", petType);
+    return null;
+  }
   if (skip()) return null;
   const base = String(cfg.base || "");
-  if (!base) throw new Error("[Koda Pet] init() 需要 cfg.base(资源根 URL)");
-  const whaleRoot = new URL("assets/whale/", base);
-  inited = true;
+  if (!base) throw new Error("[大肥鱼] init() 需要 cfg.base(资源根 URL)");
+  const root = new URL(def.root, base);
   const stage = document.createElement("div");
-  stage.id = STAGE_ID;
+  stage.id = def.stageId;
   stage.style.zIndex = String(cfg.z > 0 ? Math.floor(cfg.z) : 9999);
   stage.innerHTML = '<svg aria-hidden="true"><ellipse class="shadow" cx="0" cy="0" rx="0" ry="0"/><g class="pet"></g><g class="fx"></g></svg>';
   (document.body || document.documentElement).appendChild(stage);
@@ -2698,48 +3526,64 @@ async function init(cfg = {}) {
       if (!/HTTP 404/.test(String(e && e.message || e))) throw e;
     }
     const m = url.match(/\/schemes\/[^/]+\/((?:tex|feat)\/.+)$/);
-    if (m) return loadBitmap(new URL(m[1], whaleRoot).href);
+    if (m) return loadBitmap(new URL(m[1], root).href);
     throw new Error("HTTP 404: " + url);
   };
   const saved = (() => {
     try {
-      return localStorage.getItem(DRESS_KEY) || cfg.outfit || "deepseek-maid";
+      return localStorage.getItem(def.dressKey) || (petType === "whale" ? cfg.outfit : cfg.kittenScheme) || def.defaultDress;
     } catch {
-      return cfg.outfit || "deepseek-maid";
+      return petType === "whale" ? cfg.outfit : cfg.kittenScheme || def.defaultDress;
     }
   })();
-  let savedDress = saved.includes("-") ? saved : saved + "-maid";
+  let savedDress = petType === "whale" ? saved.includes("-") ? saved : saved + "-maid" : saved;
   const die = () => {
     stage.remove();
   };
+  let ctl = null;
   try {
-    const figure = await createWhaleFigure(whaleRoot, { scheme: savedDress, loadImage: petLoadImage });
+    let figure;
+    if (petType === "whale") {
+      figure = createWhaleFigure(root, { scheme: savedDress, loadImage: petLoadImage });
+    } else {
+      figure = (async () => {
+        const model = await (await fetchT(new URL("model.json", root).href, {}, 2e4)).json();
+        return createKittenBody(root, {
+          model,
+          scheme: savedDress,
+          loadImage: petLoadImage,
+          asset: (p) => new URL(p, root),
+          host: {},
+          kit: { createBody: (_h, o) => o.figure, envelope, STAND }
+        });
+      })();
+    }
     ctl = createPet(
       { petG: stage.querySelector(".pet"), shadowEl: stage.querySelector(".shadow"), fxG: stage.querySelector(".fx") },
       {
-        figure,
+        figure: await figure,
         sfx: { play() {
         } },
         // 组件默认安静
         roam: "free",
         // 自由闲逛
         bounds,
-        onEvent: (kind, detail) => onPetEvent(kind, detail)
+        onEvent: (type, detail) => onPetEvent(type, detail)
         // 独白:摸头/拎起/甩出/摔晕 → 台词反应
       }
     );
   } catch (e) {
     die();
-    console.warn("[Koda Pet] 初始化失败:", e);
+    console.warn(`[大肥鱼] ${def.label} 初始化失败:`, e);
     return null;
   }
   const applyAccent = () => {
     try {
       const f2 = ctl.figure;
       const sc = (f2.schemes || []).find((s) => (f2.scheme || "").startsWith(s.id));
-      const ac = f2.colors && f2.colors.z || sc && sc.accent || "#4d6bfe";
+      const ac = f2.colors && f2.colors.z || sc && sc.accent || def.accentFallback;
       stage.style.setProperty("--k-accent", ac);
-      [toolsEl, wardrobeEl, typeEl, settingsEl].forEach((el) => el && el.style.setProperty("--k-accent", ac));
+      [toolsEl, wardrobeEl, typeEl].forEach((el) => el && el.style.setProperty("--k-accent", ac));
     } catch {
     }
   };
@@ -2838,224 +3682,425 @@ async function init(cfg = {}) {
     dressingEl.hidden = !bubbleEl.hidden;
     if (!dressingEl.hidden) placeDressing();
   };
-  let openSettings = () => {
-  }, openChat = () => {
+  const b0 = bounds();
+  ctl.pet.x = b0.W + 150;
+  ctl.pet.facing = -1;
+  ctl.holdRoam(6);
+  ctl.walkTo(Math.round(b0.W * 0.62), true, "enter-run");
+  requestAnimationFrame(() => stage.classList.add("on"));
+  const DEFAULT_LINES = {
+    greet: {
+      morning: ["早上好!新的一天也要元气满满~", "早呀!我刚从屏幕边上醒过来~"],
+      noon: ["中午好~记得吃午饭哦", "午安~要不要摸摸我的头,休息一下?"],
+      afternoon: ["下午好~累了我陪你一会儿", "下午茶时间到啦,摸摸我充充电~"],
+      evening: ["晚上好,今天也辛苦啦~", "晚上好呀~慢慢逛,别着急"],
+      night: ["夜深了还在看页面呀,早点休息哦", "这么晚还没睡?那我陪你一会儿~"]
+    },
+    idle: [
+      "我就在这儿,想聊天就戳戳我~",
+      "摸摸我的头,会有惊喜哦~",
+      "按住我可以拖走,甩出去我会翻跟头~",
+      "双击我会换新衣服哦~",
+      "无聊的话,和我聊聊天呀~",
+      "今天也辛苦啦~",
+      "Zzz……(打了个哈欠)",
+      "这片页面挺舒服的,我就住这儿了~"
+    ],
+    touch: {
+      pet: ["嘿嘿,好舒服~", "再摸摸嘛~", "最喜欢摸头了!", "爱心都冒出来啦~"],
+      grab: ["哇!你要带我去哪儿?", "别拎我呀——好吧,抓稳了~", "起飞!"],
+      throw: ["呀啊啊——", "我会飞啦!"],
+      crash: ["晕了晕了……下次轻一点嘛", "眼冒金星……"],
+      poke: ["戳我干嘛~", "咦?找我玩呀?", "在的在的,有什么吩咐?"]
+    }
   };
-  const fetchT = (url, opts, ms = 3e4) => {
-    const c = new AbortController();
-    const timer = setTimeout(() => c.abort(), ms);
-    return fetch(url, { ...opts, signal: c.signal }).finally(() => clearTimeout(timer));
+  const DEFAULT_LINES_KITTEN = {
+    greet: {
+      morning: ["喵~早呀!今天也从耳朵开始精神满满", "早安!哈基米已就位,喵~"],
+      noon: ["喵~午饭时间,要不要分我一口?", "中午好~我在打盹,喵……"],
+      afternoon: ["下午好喵~陪我玩一会儿嘛", "喵!下午的阳光真舒服~"],
+      evening: ["晚上好喵~今天也辛苦啦", "喵~晚上好,耳朵竖起来陪你了"],
+      night: ["喵……这么晚还不睡?我陪你", "夜深了喵~别熬太久哦"]
+    },
+    idle: [
+      "喵~尾巴不小心扫到页面了",
+      "耳朵痒痒的,是不是有人在说我喵?",
+      "按住我可以拖走,我会装作不情愿的喵~",
+      "那家伙(鲸鱼)占的地方真大喵……",
+      "无聊的话,戳戳我的耳朵呀~",
+      "喵呜……Zzz",
+      "这里蹲着刚刚好,喵~"
+    ],
+    touch: {
+      pet: ["喵呜~耳朵后面最舒服了", "呼噜呼噜……别停喵", "毛都要被摸顺啦,喵~"],
+      grab: ["喵!放爪……放我下来!", "不情愿地被拎起来了,喵……"],
+      throw: ["喵啊啊——尾巴救命!", "我又不是毛线球,喵!"],
+      crash: ["四脚朝天……喵……", "胡子都摔歪了,喵……"],
+      poke: ["喵?叫我?", "戳戳戳,戳什么喵~", "在的喵,有何贵干?"]
+    }
   };
-  let personaText = DEFAULT_PERSONA;
-  const personaReady = cfg.persona ? fetchT(String(new URL(String(cfg.persona), location.href)), {}, 1e4).then((r) => {
+  const LINES = JSON.parse(JSON.stringify(petType === "kitten" ? DEFAULT_LINES_KITTEN : DEFAULT_LINES));
+  const linesReady = cfg.lines ? fetchT(String(new URL(String(cfg.lines), location.href)), {}, 1e4).then((r) => {
     if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.text();
-  }).then((t) => {
-    personaText = t.trim() ? t : DEFAULT_PERSONA;
-  }).catch((e) => console.warn("[Koda Pet] 人设文件加载失败,用内置默认人设:", e)) : Promise.resolve();
-  const parseBeats = (reply) => {
-    const s = String(reply || "");
-    const idOf = (inner) => inner.split(/[,，、\s]+/).map((w) => ACT_WORDS[w.trim()]).filter(Boolean);
-    const beats = [];
-    let cur = { actions: [], text: "", anchors: [] };
-    let i = 0;
-    while (i < s.length) {
-      const ch = s[i];
-      if (ch === "【") {
-        const end = s.indexOf("】", i + 1);
-        if (end < 0) {
-          cur.text += s.slice(i);
-          break;
-        }
-        if (cur.text.trim() || cur.anchors.length) beats.push(cur);
-        cur = { actions: idOf(s.slice(i + 1, end)), text: "", anchors: [] };
-        i = end + 1;
-        continue;
+    return r.json();
+  }).then((j) => {
+    const merge = (dst, src) => {
+      for (const k in src) {
+        if (Array.isArray(src[k])) dst[k] = (dst[k] || []).concat(src[k].filter(Boolean));
+        else if (src[k] && typeof src[k] === "object") merge(dst[k] = dst[k] || {}, src[k]);
       }
-      if (ch === "<" || ch === "＜") {
-        const close = ch === "<" ? ">" : "＞";
-        const end = s.indexOf(close, i + 1);
-        const inner = end < 0 ? "" : s.slice(i + 1, end);
-        if (end < 0 || inner.length > 32 || /\n/.test(inner)) {
-          cur.text += ch;
-          i++;
-          continue;
-        }
-        const acts2 = idOf(inner);
-        if (acts2.length) cur.anchors.push({ at: cur.text.length, actions: acts2 });
-        i = end + 1;
-        continue;
-      }
-      cur.text += ch;
-      i++;
-    }
-    beats.push(cur);
-    const head = /^(?:\[|\(|（|\*)\s*([^\]\)）*]{1,8})\s*(?:\]|\)|）|\*)/;
-    let m;
-    while ((m = beats[0].text.match(head)) && ACT_WORDS[m[1].trim()]) {
-      beats[0].actions.push(ACT_WORDS[m[1].trim()]);
-      beats[0].text = beats[0].text.slice(m[0].length).trim();
-    }
-    return beats.filter((b) => b.text.trim() || b.actions.length || b.anchors.length);
-  };
-  const actQ = [];
-  let actQUntil = 0;
-  const queueActs = (ids) => {
-    if (!ids?.length) return;
-    actQ.push(...ids);
-    try {
-      ctl.holdRoam(8);
-    } catch {
-    }
-  };
-  const stepActs = (now) => {
-    if (now < actQUntil || !actQ.length) return;
-    if (ctl.busy && ctl.busy()) return;
-    const a = actQ.shift();
-    try {
-      ctl.doWord(a);
-    } catch {
-    }
-    actQUntil = now + (VOCAB_SECONDS[a] ?? 1) * 1e3;
-  };
-  const playBeats = async (beats, lastHold) => {
-    let full = "";
-    for (let i = 0; i < beats.length; i++) {
-      const b = beats[i];
-      queueActs(b.actions);
-      if (b.text) {
-        full += (full ? " " : "") + b.text;
-        await say(b.text, { hold: i === beats.length - 1 ? lastHold : 900, anchors: b.anchors });
-      }
-    }
-    return full;
-  };
-  const readCfg = () => {
-    try {
-      return JSON.parse(localStorage.getItem(LLM_KEY) || "null");
-    } catch {
-      return null;
-    }
-  };
-  const sysPrompt = () => personaText + CHAT_PROTOCOL;
-  async function llmCall(cfg2, history) {
-    const sys = sysPrompt();
-    const base2 = (cfg2.baseUrl || LLM_DEFAULT_URLS[cfg2.provider] || "").replace(/\/+$/, "");
-    const model = cfg2.model || LLM_DEFAULT_MODELS[cfg2.provider] || "";
-    if (cfg2.provider === "anthropic") {
-      const r2 = await fetchT(base2 + "/v1/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-api-key": cfg2.apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-        body: JSON.stringify({ model, max_tokens: 400, system: sys, messages: history })
-      });
-      if (!r2.ok) {
-        const t = await r2.text().catch(() => "");
-        throw new Error("HTTP " + r2.status + (t ? "：" + t.slice(0, 90) : ""));
-      }
-      const j2 = await r2.json();
-      return (j2.content || []).map((c) => c.text || "").join("");
-    }
-    if (cfg2.provider === "gemini") {
-      const r2 = await fetchT(`${base2}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cfg2.apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: sys }] },
-          contents: history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))
-        })
-      });
-      if (!r2.ok) {
-        const t = await r2.text().catch(() => "");
-        throw new Error("HTTP " + r2.status + (t ? "：" + t.slice(0, 90) : ""));
-      }
-      const j2 = await r2.json();
-      return ((j2.candidates || [])[0] || { content: { parts: [] } }).content.parts.map((p) => p.text || "").join("");
-    }
-    const r = await fetchT(base2 + "/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg2.apiKey },
-      body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, ...history], max_tokens: 400, temperature: 0.8 })
-    });
-    if (!r.ok) {
-      const t = await r.text().catch(() => "");
-      throw new Error("HTTP " + r.status + (t ? "：" + t.slice(0, 90) : ""));
-    }
-    const j = await r.json().catch(() => {
-      throw new Error("响应不是 JSON");
-    });
-    return ((j.choices || [])[0] || { message: {} }).message.content || "";
+    };
+    merge(LINES, j);
+  }).catch((e) => console.warn("[大肥鱼] 台词文件加载失败,用内置默认台词:", e)) : Promise.resolve();
+  const canTalk = () => !dressingOn && !chatBusy && bubbleEl.hidden && (!typeEl || typeEl.hidden) && !holding && document.visibilityState === "visible" && !(ctl.busy && ctl.busy()) && !instances.some((o) => o !== inst && o.bubbleVisible());
+  const eventCool = {};
+  function onPetEvent(type, detail) {
+    if (type !== "touch" || !detail) return;
+    const kind = detail.kind;
+    if (kind === "poke") return;
+    const pool = LINES.touch[kind];
+    if (!pool || !pool.length) return;
+    if (chatBusy || touchBusy) return;
+    const now = performance.now();
+    if (now < (eventCool[kind] || 0)) return;
+    eventCool[kind] = now + (kind === "pet" ? 2e4 : 3e4);
+    say(pick(pool), { hold: 1600 });
   }
-  let settingsEl = null;
-  const closeSettings = () => {
-    if (settingsEl) {
-      settingsEl.hidden = true;
-      settingsEl.classList.remove("open");
+  const greetPool = () => {
+    const h = (/* @__PURE__ */ new Date()).getHours();
+    return h < 5 ? LINES.greet.night : h < 11 ? LINES.greet.morning : h < 14 ? LINES.greet.noon : h < 18 ? LINES.greet.afternoon : LINES.greet.evening;
+  };
+  setTimeout(() => {
+    if (canTalk()) say(pick(greetPool()), { hold: 2600 });
+  }, def.greetDelay);
+  let idleAt = def.idleStart;
+  const restylePet = () => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const cv = stage.querySelector("canvas");
+    cv && cv.animate && cv.animate([
+      { transform: "scale(1)", transformOrigin: "50% 100%" },
+      { transform: "scale(1.03, .96)", transformOrigin: "50% 100%", offset: 0.35 },
+      { transform: "scale(1)", transformOrigin: "50% 100%" }
+    ], { duration: 280, easing: "ease-out" });
+  };
+  const applyDress = (id, fade) => {
+    if (id === savedDress) return;
+    const gen = dressingShow();
+    restylePet();
+    const p = ctl.figure.setScheme(id, fade ? { fade: 0.4 } : void 0);
+    p.then(() => {
+      dressingEnd(gen);
+      applyAccent();
+      setTimeout(() => ctl.figure.refresh && ctl.figure.refresh(), 150);
+    }, () => {
+      dressingPendingSay = null;
+      dressingEnd(gen);
+      say("衣服还没拿到，再点一次试试。", { hold: 4e3 });
+    });
+    savedDress = id;
+    try {
+      localStorage.setItem(def.dressKey, id);
+    } catch {
+    }
+    if (wardrobeEl) wardrobeEl.querySelectorAll("[data-dress]").forEach((b) => b.classList.toggle(
+      "on",
+      def.hasOutfits ? b.dataset.outfit ? b.dataset.outfit === id.split("-")[1] : b.dataset.dress === id.split("-")[0] : b.dataset.dress === id
+    ));
+  };
+  let wardrobeEl = null;
+  const placeWardrobe = () => {
+    if (!wardrobeEl || wardrobeEl.hidden) return;
+    const w = wardrobeEl.offsetWidth, W = pageW(), x = Math.round(ctl.pet.x);
+    const left = x - 64 - w >= 8 ? x - 64 - w : x + 64;
+    wardrobeEl.style.left = `${Math.max(8, Math.min(left, W - w - 8))}px`;
+  };
+  const closeWardrobe = () => {
+    if (wardrobeEl) {
+      wardrobeEl.hidden = true;
+      wardrobeEl.classList.remove("open");
     }
     toolsMuted = true;
     toolsUntil = 0;
   };
-  (function buildSettings() {
-    settingsEl = document.createElement("div");
-    settingsEl.className = "k-settings";
-    settingsEl.hidden = true;
-    settingsEl.innerHTML = '<div class="ks-head">设置<button type="button" class="ks-close" aria-label="关闭">×</button></div><label class="ks-row"><span>提供商</span><select class="ks-provider">' + LLM_PROVIDERS.map((p) => `<option value="${p.id}">${p.label}</option>`).join("") + '</select></label><label class="ks-row"><span>API Key</span><input class="ks-key" type="password" autocomplete="off" placeholder="sk-…" /></label><label class="ks-row"><span>接口地址</span><input class="ks-url" type="text" autocomplete="off" placeholder="留空用默认地址" /></label><label class="ks-row"><span>模型</span><input class="ks-model" type="text" autocomplete="off" placeholder="留空用默认模型" /></label><p class="ks-cors" hidden>⚠ 智谱的服务器不允许浏览器直连（跨域限制）：在「接口地址」填一个你的中转地址即可（如 Cloudflare Worker 反代），或改用 DeepSeek 等支持直连的提供商。</p><p class="ks-note">Key 只保存在你这台设备的浏览器里(localStorage),直连你选的提供商,不会经过本站或组件作者的任何服务器。</p><button type="button" class="ks-save">保存</button>';
-    document.body.appendChild(settingsEl);
-    const $ = (s) => settingsEl.querySelector(s);
-    const syncUrlHint = () => {
-      const p = LLM_PROVIDERS.find((x) => x.id === $(".ks-provider").value);
-      $(".ks-url").placeholder = p && p.url ? `默认 ${p.url}` : "https://…";
-      $(".ks-model").placeholder = p && p.model ? `默认 ${p.model}` : "模型名…";
-      const note = $(".ks-cors");
-      if (note) note.hidden = !(p && p.cors === false);
-    };
-    $(".ks-provider").addEventListener("change", syncUrlHint);
-    $(".ks-close").addEventListener("click", closeSettings);
-    $(".ks-save").addEventListener("click", () => {
-      const p = LLM_PROVIDERS.find((x) => x.id === $(".ks-provider").value) || LLM_PROVIDERS[0];
-      try {
-        localStorage.setItem(LLM_KEY, JSON.stringify({ provider: p.id, apiKey: $(".ks-key").value.trim(), baseUrl: $(".ks-url").value.trim(), model: $(".ks-model").value.trim() }));
-      } catch {
+  const openWardrobe = () => {
+    if (!wardrobeEl) return;
+    closeWheel();
+    wardrobeEl.hidden = false;
+    wardrobeEl.classList.add("open");
+    const [s0, o0] = savedDress.split("-");
+    wardrobeEl.querySelectorAll("[data-dress]").forEach((b) => b.classList.toggle(
+      "on",
+      def.hasOutfits ? b.dataset.outfit ? b.dataset.outfit === o0 : b.dataset.dress === s0 : b.dataset.dress === savedDress
+    ));
+    placeWardrobe();
+    say(pick(["要给我换个新造型吗？", "今天想让我穿哪一套？", "这件好看吗？"]), { hold: 2400 });
+  };
+  (function buildWardrobe() {
+    wardrobeEl = document.createElement("div");
+    wardrobeEl.className = "k-wardrobe";
+    wardrobeEl.hidden = true;
+    const thumb = (n) => new URL(`assets/${petType}/thumbs/${n}.png`, base).href;
+    const sw = (def.hasOutfits ? W_SCHEMES : KITTEN_W_SCHEMES).map((sc) => `<button type="button" class="kw-card" data-dress="${sc.id}" title="${sc.label}"><img src="${thumb(sc.id)}" alt="${sc.label}"><span>${sc.label}</span></button>`).join("");
+    const of = def.hasOutfits ? W_OUTFITS.map((o) => `<button type="button" data-dress="deepseek-${o.id}" data-outfit="${o.id}">${o.label}</button>`).join("") : "";
+    wardrobeEl.innerHTML = '<div class="kw-head">换装<button type="button" class="kw-close" aria-label="关闭">×</button></div><div class="kw-sec">配色</div><div class="kw-row kw-schemes">' + sw + "</div>" + (of ? '<div class="kw-sec">服装</div><div class="kw-row kw-outfits">' + of + "</div>" : "");
+    wardrobeEl.querySelector(".kw-close").addEventListener("click", closeWardrobe);
+    wardrobeEl.querySelectorAll("[data-dress]").forEach((btn) => btn.addEventListener("click", () => {
+      if (!def.hasOutfits) {
+        applyDress(btn.dataset.dress, true);
+        return;
       }
-      const save = $(".ks-save");
-      save.textContent = "已保存 ✓";
-      save.classList.add("done");
-      setTimeout(() => {
-        save.textContent = "保存";
-        save.classList.remove("done");
-      }, 1600);
-      say(pick(["记住啦，谢谢投喂~", "好，钥匙收到啦~"]), { hold: 1800 });
-    });
-    openSettings = () => {
-      const savedCfg = readCfg() || {};
-      $(".ks-provider").value = LLM_PROVIDERS.some((p) => p.id === savedCfg.provider) ? savedCfg.provider : "deepseek";
-      $(".ks-key").value = savedCfg.apiKey || "";
-      $(".ks-url").value = savedCfg.baseUrl || "";
-      $(".ks-model").value = savedCfg.model || "";
-      syncUrlHint();
-      settingsEl.hidden = false;
-      settingsEl.classList.add("open");
-      const r = settingsEl.getBoundingClientRect();
-      settingsEl.style.left = `${Math.max(10, Math.round((pageW() - r.width) / 2))}px`;
-      settingsEl.style.top = `${Math.max(70, Math.round((innerHeight - r.height) / 2))}px`;
-      settingsEl.style.zIndex = String((cfg.z > 0 ? Math.floor(cfg.z) : 9999) + 4);
-    };
+      const [curScheme, curOutfit] = savedDress.split("-");
+      const id = btn.dataset.outfit ? `${curScheme}-${btn.dataset.outfit}` : `${btn.dataset.dress}-${curOutfit}`;
+      applyDress(id, !btn.dataset.outfit);
+    }));
+    stage.appendChild(wardrobeEl);
   })();
+  const toggleWardrobe = () => {
+    if (wardrobeEl.hidden) openWardrobe();
+    else closeWardrobe();
+  };
+  const isMobileLike = () => innerWidth <= 600 || matchMedia("(pointer: coarse)").matches;
+  let wheelEl = null, wheelAt = 0, wheelTimer = 0, wheelAcc = 0, wheelLastX = 0, wheelDrag = 0, wheelUntil = 0;
+  const closeWheel = (mute) => {
+    clearTimeout(wheelTimer);
+    wheelTimer = 0;
+    if (wheelEl) {
+      wheelEl.remove();
+      wheelEl = null;
+      if (mute) {
+        toolsMuted = true;
+        toolsUntil = 0;
+      }
+    }
+  };
+  const drawWheel = () => {
+    if (!wheelEl) return;
+    const n = wheelEl.children.length;
+    [...wheelEl.children].forEach((b, i) => {
+      const d = ((i - wheelAt) % n + n + Math.floor(n / 2)) % n - Math.floor(n / 2);
+      const an = Math.abs(d);
+      b.style.transform = `translate(-50%,-50%) translateX(${d * 54}px) scale(${Math.max(0.6, 1 - 0.14 * an)})`;
+      b.style.opacity = String([1, 0.55, 0.3, 0.12][an] ?? 0);
+      b.style.zIndex = String(10 - an);
+      b.style.pointerEvents = an > 3 ? "none" : "";
+      b.classList.toggle("on", d === 0);
+    });
+  };
+  const placeWheel = () => {
+    if (!wheelEl) return;
+    const a = ctl.anchor(), w = wheelEl.offsetWidth, h = wheelEl.offsetHeight;
+    wheelEl.style.left = `${Math.max(8, Math.min(Math.round(a.x - w / 2), pageW() - w - 8))}px`;
+    wheelEl.style.top = `${Math.max(60, Math.round(a.y - h - 22))}px`;
+  };
+  const wearWheel = (look) => {
+    clearTimeout(wheelTimer);
+    wheelTimer = 0;
+    if (look === savedDress) return;
+    if (def.hasOutfits) {
+      const [nextS, nextO] = look.split("-");
+      const [, curO] = savedDress.split("-");
+      applyDress(look, nextO === curO);
+    } else {
+      applyDress(look, true);
+    }
+  };
+  const spinTo = (i) => {
+    if (!wheelEl) return;
+    if (i !== wheelAt) {
+      wheelAt = i;
+      drawWheel();
+    }
+    wheelUntil = performance.now() + 8e3;
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      const n = wheelEl ? wheelEl.children.length : 0;
+      const b = wheelEl && wheelEl.children[(wheelAt % n + n) % n];
+      if (b) wearWheel(b.dataset.look);
+    }, 300);
+  };
+  const openWheel = () => {
+    closeWheel();
+    if (wardrobeEl) {
+      wardrobeEl.hidden = true;
+      wardrobeEl.classList.remove("open");
+    }
+    wheelAcc = 0;
+    wheelDrag = 0;
+    const cur = savedDress;
+    wheelEl = document.createElement("div");
+    wheelEl.className = "k-wheel";
+    const items = [];
+    const thumb = (n) => new URL(`assets/${petType}/thumbs/${n}.png`, base).href;
+    if (def.hasOutfits) {
+      W_OUTFITS.forEach((o) => W_SCHEMES.forEach((s) => items.push({
+        look: `${s.id}-${o.id}`,
+        label: s.label,
+        th: thumb(`${s.id}-${o.id}`)
+      })));
+    } else {
+      KITTEN_SCHEMES.forEach((s) => items.push({
+        look: s,
+        label: (KITTEN_W_SCHEMES.find((x) => x.id === s) || {}).label || s,
+        th: thumb(s)
+      }));
+    }
+    wheelEl.style.width = `${(2 * 3 + 1) * 54}px`;
+    items.forEach((it) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "k-wheel-item";
+      b.dataset.look = it.look;
+      b.title = it.label;
+      b.innerHTML = `<img draggable="false" src="${it.th}" alt="${it.label}"><span>${it.label}</span>`;
+      wheelEl.appendChild(b);
+    });
+    stage.appendChild(wheelEl);
+    wheelAt = Math.max(0, items.findIndex((it) => it.look === cur));
+    drawWheel();
+    placeWheel();
+    wheelUntil = performance.now() + 8e3;
+    say(pick(["头顶这排都是我,挑一个吧~", "拨一拨这排形象,看中哪个点哪个~"]), { hold: 1600 });
+    wheelEl.addEventListener("pointerdown", (e) => {
+      wheelLastX = e.clientX;
+      wheelDrag = 0;
+      wheelEl.setPointerCapture(e.pointerId);
+    });
+    wheelEl.addEventListener("pointermove", (e) => {
+      if (!wheelEl.hasPointerCapture || !wheelEl.hasPointerCapture(e.pointerId)) return;
+      const dx = e.clientX - wheelLastX;
+      wheelLastX = e.clientX;
+      wheelDrag += Math.abs(dx);
+      wheelAcc += dx;
+      while (Math.abs(wheelAcc) >= 54) {
+        spinTo(wheelAt + (wheelAcc < 0 ? 1 : -1));
+        wheelAcc -= 54 * Math.sign(wheelAcc);
+      }
+    });
+    wheelEl.addEventListener("pointerup", (e) => {
+      if (wheelDrag >= 12) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const b = el && el.closest && el.closest(".k-wheel-item");
+      if (!b || !wheelEl.contains(b)) return;
+      const n = wheelEl.children.length;
+      const cur2 = (wheelAt % n + n) % n;
+      const c = [...wheelEl.children].indexOf(b);
+      wheelAt += ((c - cur2) % n + n + Math.floor(n / 2)) % n - Math.floor(n / 2);
+      drawWheel();
+      wearWheel(b.dataset.look);
+    });
+  };
+  let toolsEl = null, toolsOn = false, toolsUntil = 0, toolsMuted = false, overTools = false, toolsOnBuilt = false;
+  const toolsAnim = { enter: 0, leave: 0 };
+  const showTools = (on) => {
+    if (on) {
+      if (toolsEl.classList.contains("leaving")) {
+        clearTimeout(toolsAnim.leave);
+        toolsEl.classList.remove("leaving");
+      }
+      if (toolsEl.classList.contains("on")) return;
+      toolsEl.classList.add("on", "entering");
+      clearTimeout(toolsAnim.enter);
+      toolsAnim.enter = setTimeout(() => toolsEl.classList.remove("entering"), 600);
+    } else {
+      if (!toolsEl.classList.contains("on") || toolsEl.classList.contains("leaving")) return;
+      clearTimeout(toolsAnim.enter);
+      toolsEl.classList.remove("entering");
+      toolsEl.classList.add("leaving");
+      toolsAnim.leave = setTimeout(() => toolsEl.classList.remove("on", "leaving"), 160);
+    }
+  };
+  const placeTools = () => {
+    const a = ctl.anchor(), w = toolsEl.offsetWidth, h = toolsEl.offsetHeight, b = bounds();
+    const top = Math.round(Math.max(80, Math.min((a.y + b.floorY) / 2 - h / 2, b.floorY - h - 10)));
+    const x = Math.round(ctl.pet.x);
+    const left = x + 58 + w <= b.W - 8 ? x + 58 : x - 58 - w;
+    toolsEl.style.left = `${Math.max(8, Math.min(left, b.W - w - 8))}px`;
+    toolsEl.style.top = `${top}px`;
+    toolsEl.style.setProperty("--k-dx", left > x ? "-16px" : "16px");
+  };
+  const muteTools = () => {
+    toolsMuted = true;
+    toolsUntil = 0;
+  };
+  (function buildTools() {
+    const acts = cfg.tools === void 0 ? ["dress", "dance", "chat", "settings"] : String(cfg.tools).split(",").map((s) => s.trim()).filter(Boolean);
+    if (!acts.length) return;
+    const I = {
+      // 线性图标:T恤=换装,心电图=跳舞,气泡=聊天,滑杆=设置
+      dress: '<svg viewBox="0 0 20 20"><path d="M6.6 2.6 10 4.7l3.4-2.1 4 3.4-2.4 2.2V17H5V8.2L2.6 6z"/></svg>',
+      dance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>',
+      chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4.5 3.5v-3.5H6a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3z"/></svg>',
+      settings: '<svg viewBox="0 0 20 20"><path d="M3 6h14M3 10h14M3 14h14"/><circle class="knob" cx="7" cy="6" r="2"/><circle class="knob" cx="13" cy="10" r="2"/><circle class="knob" cx="6" cy="14" r="2"/></svg>'
+    };
+    const ACT_FN = {
+      dress: () => {
+        if (isMobileLike()) openWheel();
+        else toggleWardrobe();
+      },
+      dance: () => {
+        ctl.act("dance");
+        say(pick(["看我跳一个~", "啦啦啦~", petType === "kitten" ? "喵~,舞起来~" : "数据不说谎,舞步也不说谎~"]));
+      },
+      chat: () => {
+        if (typeEl && !typeEl.hidden) closeType();
+        else openChat();
+      },
+      settings: () => {
+        if (settingsEl && !settingsEl.hidden) closeSettings();
+        else openSettings();
+      }
+    };
+    const LABELS = { dress: "换装", dance: "跳个舞", chat: "聊聊天", settings: "设置" };
+    toolsEl = document.createElement("div");
+    toolsEl.className = "k-tools";
+    toolsEl.innerHTML = acts.map((act) => I[act] ? `<button type="button" class="k-btn" data-act="${act}" aria-label="${LABELS[act] || act}" title="${LABELS[act] || act}">${I[act]}</button>` : "").join("");
+    toolsEl.addEventListener("pointerenter", () => {
+      overTools = true;
+    });
+    toolsEl.addEventListener("pointerleave", () => {
+      overTools = false;
+    });
+    toolsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".k-btn");
+      if (!btn) return;
+      const fn = ACT_FN[btn.dataset.act];
+      if (fn) fn();
+    });
+    [...toolsEl.children].forEach((b, i) => b.style.setProperty("--i", String(i)));
+    toolsEl.style.zIndex = String((cfg.z > 0 ? Math.floor(cfg.z) : 9999) + 2);
+    document.body.appendChild(toolsEl);
+    toolsOnBuilt = true;
+  })();
+  let lastTap = null, tapMark = null;
+  const cycleOutfit = () => {
+    if (def.hasOutfits) {
+      const [sc, cur] = String(savedDress).split("-");
+      const next = OUTFITS[(OUTFITS.indexOf(cur) + 1) % OUTFITS.length] || "maid";
+      applyDress(`${sc}-${next}`, false);
+    } else {
+      const next = KITTEN_SCHEMES[(KITTEN_SCHEMES.indexOf(savedDress) + 1) % KITTEN_SCHEMES.length] || "original";
+      applyDress(next, true);
+    }
+  };
   let typeEl = null, chatBusy = false;
   let chatHistory = [];
+  let openChat = () => {
+  };
   const closeType = () => {
     if (typeEl) typeEl.hidden = true;
     toolsMuted = true;
     toolsUntil = 0;
   };
-  const saidPills = () => [...document.querySelectorAll(".k-said")];
   const fadeSaid = (pill) => {
     pill.classList.add("fading");
     setTimeout(() => pill.remove(), 260);
   };
+  const saidPills = () => [...document.querySelectorAll(".k-said")].filter((p) => p.dataset.pet === petType);
   const addSaid = (text) => {
     const pill = document.createElement("div");
     pill.className = "k-said";
     pill.textContent = text;
+    pill.dataset.pet = petType;
     pill.addEventListener("click", () => fadeSaid(pill));
     document.body.appendChild(pill);
     const a = ctl.anchor();
@@ -3144,6 +4189,9 @@ async function init(cfg = {}) {
       e.stopPropagation();
     });
     openChat = () => {
+      instances.forEach((o) => {
+        if (o !== inst) o.closeType();
+      });
       typeEl.hidden = false;
       const a = ctl.anchor(), w = typeEl.offsetWidth;
       typeEl.style.left = `${Math.round(Math.max(10, Math.min(a.x - w * 0.4, pageW() - w - 10)))}px`;
@@ -3153,6 +4201,137 @@ async function init(cfg = {}) {
       input.focus();
     };
   })();
+  const personaText = { v: petType === "kitten" ? DEFAULT_PERSONA_KITTEN : DEFAULT_PERSONA };
+  const personaReady = (petType === "kitten" ? cfg.personaKitten : cfg.persona) ? fetchT(String(new URL(String(petType === "kitten" ? cfg.personaKitten : cfg.persona), location.href)), {}, 1e4).then((r) => {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.text();
+  }).then((t) => {
+    if (t.trim()) personaText.v = t;
+  }).catch((e) => console.warn("[大肥鱼] 人设文件加载失败,用内置默认人设:", e)) : Promise.resolve();
+  const parseBeats = (reply) => {
+    const s = String(reply || "");
+    const idOf = (inner) => inner.split(/[,，、\s]+/).map((w) => ACT_WORDS[w.trim()]).filter(Boolean);
+    const beats = [];
+    let cur = { actions: [], text: "", anchors: [] };
+    let i = 0;
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === "【") {
+        const end = s.indexOf("】", i + 1);
+        if (end < 0) {
+          cur.text += s.slice(i);
+          break;
+        }
+        if (cur.text.trim() || cur.anchors.length) beats.push(cur);
+        cur = { actions: idOf(s.slice(i + 1, end)), text: "", anchors: [] };
+        i = end + 1;
+        continue;
+      }
+      if (ch === "<" || ch === "＜") {
+        const close = ch === "<" ? ">" : "＞";
+        const end = s.indexOf(close, i + 1);
+        const inner = end < 0 ? "" : s.slice(i + 1, end);
+        if (end < 0 || inner.length > 32 || /\n/.test(inner)) {
+          cur.text += ch;
+          i++;
+          continue;
+        }
+        const acts2 = idOf(inner);
+        if (acts2.length) cur.anchors.push({ at: cur.text.length, actions: acts2 });
+        i = end + 1;
+        continue;
+      }
+      cur.text += ch;
+      i++;
+    }
+    beats.push(cur);
+    const head = /^(?:\[|\(|（|\*)\s*([^\]\)）*]{1,8})\s*(?:\]|\)|）|\*)/;
+    let m;
+    while ((m = beats[0].text.match(head)) && ACT_WORDS[m[1].trim()]) {
+      beats[0].actions.push(ACT_WORDS[m[1].trim()]);
+      beats[0].text = beats[0].text.slice(m[0].length).trim();
+    }
+    return beats.filter((b) => b.text.trim() || b.actions.length || b.anchors.length);
+  };
+  const actQ = [];
+  let actQUntil = 0;
+  const queueActs = (ids) => {
+    if (!ids?.length) return;
+    actQ.push(...ids);
+    try {
+      ctl.holdRoam(8);
+    } catch {
+    }
+  };
+  const stepActs = (now) => {
+    if (now < actQUntil || !actQ.length) return;
+    if (ctl.busy && ctl.busy()) return;
+    const a = actQ.shift();
+    try {
+      ctl.doWord(a);
+    } catch {
+    }
+    actQUntil = now + (VOCAB_SECONDS[a] ?? 1) * 1e3;
+  };
+  const playBeats = async (beats, lastHold) => {
+    let full = "";
+    for (let i = 0; i < beats.length; i++) {
+      const b = beats[i];
+      queueActs(b.actions);
+      if (b.text) {
+        full += (full ? " " : "") + b.text;
+        await say(b.text, { hold: i === beats.length - 1 ? lastHold : 900, anchors: b.anchors });
+      }
+    }
+    return full;
+  };
+  async function llmCall(llm, history) {
+    const sys = personaText.v + CHAT_PROTOCOL;
+    const urlBase = (llm.baseUrl || LLM_DEFAULT_URLS[llm.provider] || "").replace(/\/+$/, "");
+    const model = llm.model || LLM_DEFAULT_MODELS[llm.provider] || "";
+    if (llm.provider === "anthropic") {
+      const r2 = await fetchT(urlBase + "/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": llm.apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+        body: JSON.stringify({ model, max_tokens: 400, system: sys, messages: history })
+      });
+      if (!r2.ok) {
+        const t = await r2.text().catch(() => "");
+        throw new Error("HTTP " + r2.status + (t ? "：" + t.slice(0, 90) : ""));
+      }
+      const j2 = await r2.json();
+      return (j2.content || []).map((c) => c.text || "").join("");
+    }
+    if (llm.provider === "gemini") {
+      const r2 = await fetchT(`${urlBase}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(llm.apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: sys }] },
+          contents: history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))
+        })
+      });
+      if (!r2.ok) {
+        const t = await r2.text().catch(() => "");
+        throw new Error("HTTP " + r2.status + (t ? "：" + t.slice(0, 90) : ""));
+      }
+      const j2 = await r2.json();
+      return ((j2.candidates || [])[0] || { content: { parts: [] } }).content.parts.map((p) => p.text || "").join("");
+    }
+    const r = await fetchT(urlBase + "/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + llm.apiKey },
+      body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, ...history], max_tokens: 400, temperature: 0.8 })
+    });
+    if (!r.ok) {
+      const t = await r.text().catch(() => "");
+      throw new Error("HTTP " + r.status + (t ? "：" + t.slice(0, 90) : ""));
+    }
+    const j = await r.json().catch(() => {
+      throw new Error("响应不是 JSON");
+    });
+    return ((j.choices || [])[0] || { message: {} }).message.content || "";
+  }
   let touchBusy = false, touchCoolUntil = 0, pokeTimer = 0;
   const maybeTouchSay = async () => {
     if (touchBusy || chatBusy || performance.now() < touchCoolUntil) return;
@@ -3174,399 +4353,25 @@ async function init(cfg = {}) {
     }
     touchBusy = false;
   };
-  addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeWheel();
-      closeWardrobe();
-      closeSettings();
-      closeType();
-    }
-  });
-  const DEFAULT_LINES = {
-    greet: {
-      morning: ["早上好!新的一天也要元气满满~", "早呀!我刚从屏幕边上醒过来~"],
-      noon: ["中午好~记得吃午饭哦", "午安~要不要摸摸我的头,休息一下?"],
-      afternoon: ["下午好~累了我陪你一会儿", "下午茶时间到啦,摸摸我充充电~"],
-      evening: ["晚上好,今天也辛苦啦~", "晚上好呀~慢慢逛,别着急"],
-      night: ["夜深了还在看页面呀,早点休息哦", "这么晚还没睡?那我陪你一会儿~"]
-    },
-    idle: [
-      "我就在这儿,想聊天就戳戳我~",
-      "摸摸我的头,会有惊喜哦~",
-      "按住我可以拖走,甩出去我会翻跟头~",
-      "双击我会换新衣服哦~",
-      "无聊的话,和我聊聊天呀~",
-      "今天也辛苦啦~",
-      "Zzz……(打了个哈欠)",
-      "这片页面挺舒服的,我就住这儿了~",
-      "悄悄说:双击一下有惊喜~"
-    ],
-    touch: {
-      pet: ["嘿嘿,好舒服~", "再摸摸嘛~", "最喜欢摸头了!", "爱心都冒出来啦~"],
-      grab: ["哇!你要带我去哪儿?", "别拎我呀——好吧,抓稳了~", "起飞!"],
-      throw: ["呀啊啊——", "我会飞啦!"],
-      crash: ["晕了晕了……下次轻一点嘛", "眼冒金星……"],
-      poke: ["戳我干嘛~", "咦?找我玩呀?", "在的在的,有什么吩咐?"]
-    }
-  };
-  const LINES = JSON.parse(JSON.stringify(DEFAULT_LINES));
-  const linesReady = cfg.lines ? fetchT(String(new URL(String(cfg.lines), location.href)), {}, 1e4).then((r) => {
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }).then((j) => {
-    const merge = (dst, src) => {
-      for (const k in src) {
-        if (Array.isArray(src[k])) dst[k] = (dst[k] || []).concat(src[k].filter(Boolean));
-        else if (src[k] && typeof src[k] === "object") merge(dst[k] = dst[k] || {}, src[k]);
-      }
-    };
-    merge(LINES, j);
-  }).catch((e) => console.warn("[Koda Pet] 台词文件加载失败,用内置默认台词:", e)) : Promise.resolve();
-  const canTalk = () => !dressingOn && !chatBusy && bubbleEl.hidden && (!typeEl || typeEl.hidden) && !holding && document.visibilityState === "visible" && !(ctl.busy && ctl.busy());
-  const eventCool = {};
-  function onPetEvent(type, detail) {
-    if (type !== "touch" || !detail) return;
-    const kind = detail.kind;
-    if (kind === "poke") return;
-    const pool = LINES.touch[kind];
-    if (!pool || !pool.length) return;
-    if (chatBusy || touchBusy) return;
-    const now = performance.now();
-    if (now < (eventCool[kind] || 0)) return;
-    eventCool[kind] = now + (kind === "pet" ? 2e4 : 3e4);
-    say(pick(pool), { hold: 1600 });
-  }
-  const b0 = bounds();
-  ctl.pet.x = b0.W + 150;
-  ctl.pet.facing = -1;
-  ctl.holdRoam(6);
-  ctl.walkTo(Math.round(b0.W * 0.62), true, "enter-run");
-  requestAnimationFrame(() => stage.classList.add("on"));
-  const greetPool = () => {
-    const h = (/* @__PURE__ */ new Date()).getHours();
-    return h < 5 ? LINES.greet.night : h < 11 ? LINES.greet.morning : h < 14 ? LINES.greet.noon : h < 18 ? LINES.greet.afternoon : LINES.greet.evening;
-  };
-  setTimeout(() => {
-    if (canTalk()) say(pick(greetPool()), { hold: 2600 });
-  }, 5200);
-  let idleAt = 26e3;
-  const restylePet = () => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const cv = stage.querySelector("canvas");
-    cv && cv.animate && cv.animate([
-      { transform: "scale(1)", transformOrigin: "50% 100%" },
-      { transform: "scale(1.03, .96)", transformOrigin: "50% 100%", offset: 0.35 },
-      { transform: "scale(1)", transformOrigin: "50% 100%" }
-    ], { duration: 280, easing: "ease-out" });
-  };
-  const applyDress = (id, fade) => {
-    if (id === savedDress) return;
-    const gen = dressingShow();
-    restylePet();
-    const p = ctl.figure.setScheme(id, fade ? { fade: 0.4 } : void 0);
-    p.then(() => {
-      dressingEnd(gen);
-      applyAccent();
-      setTimeout(() => ctl.figure.refresh && ctl.figure.refresh(), 150);
-    }, () => {
-      dressingPendingSay = null;
-      dressingEnd(gen);
-      say("衣服还没拿到，再点一次试试。", { hold: 4e3 });
-    });
-    savedDress = id;
-    try {
-      localStorage.setItem(DRESS_KEY, id);
-    } catch {
-    }
-    if (wardrobeEl) wardrobeEl.querySelectorAll("[data-dress]").forEach((b) => b.classList.toggle(
-      "on",
-      b.dataset.outfit ? b.dataset.outfit === id.split("-")[1] : b.dataset.dress === id.split("-")[0]
-    ));
-  };
-  let wardrobeEl = null;
-  const placeWardrobe = () => {
-    if (!wardrobeEl || wardrobeEl.hidden) return;
-    const w = wardrobeEl.offsetWidth, W = pageW(), x = Math.round(ctl.pet.x);
-    const left = x - 64 - w >= 8 ? x - 64 - w : x + 64;
-    wardrobeEl.style.left = `${Math.max(8, Math.min(left, W - w - 8))}px`;
-  };
-  const closeWardrobe = () => {
-    if (wardrobeEl) {
-      wardrobeEl.hidden = true;
-      wardrobeEl.classList.remove("open");
-    }
-    toolsMuted = true;
-    toolsUntil = 0;
-  };
-  const openWardrobe = () => {
-    if (!wardrobeEl) return;
-    closeWheel();
-    wardrobeEl.hidden = false;
-    wardrobeEl.classList.add("open");
-    const [s0, o0] = savedDress.split("-");
-    wardrobeEl.querySelectorAll("[data-dress]").forEach((b) => b.classList.toggle("on", b.dataset.outfit ? b.dataset.outfit === o0 : b.dataset.dress === s0));
-    placeWardrobe();
-    say(pick(["要给我换个新造型吗？", "今天想让我穿哪一套？", "这件好看吗？"]), { hold: 2400 });
-  };
-  (function buildWardrobe() {
-    wardrobeEl = document.createElement("div");
-    wardrobeEl.className = "k-wardrobe";
-    wardrobeEl.hidden = true;
-    const thumb = (n) => new URL(`assets/whale/thumbs/${n}.png`, base).href;
-    const sw = W_SCHEMES.map((sc) => `<button type="button" class="kw-card" data-dress="${sc.id}" title="${sc.label}"><img src="${thumb(sc.id)}" alt="${sc.label}"><span>${sc.label}</span></button>`).join("");
-    const of = W_OUTFITS.map((o) => `<button type="button" data-dress="deepseek-${o.id}" data-outfit="${o.id}">${o.label}</button>`).join("");
-    wardrobeEl.innerHTML = '<div class="kw-head">换装<button type="button" class="kw-close" aria-label="关闭">×</button></div><div class="kw-sec">配色</div><div class="kw-row kw-schemes">' + sw + '</div><div class="kw-sec">服装</div><div class="kw-row kw-outfits">' + of + "</div>";
-    wardrobeEl.querySelector(".kw-close").addEventListener("click", closeWardrobe);
-    wardrobeEl.querySelectorAll("[data-dress]").forEach((btn) => btn.addEventListener("click", () => {
-      const [curScheme, curOutfit] = savedDress.split("-");
-      const id = btn.dataset.outfit ? `${curScheme}-${btn.dataset.outfit}` : `${btn.dataset.dress}-${curOutfit}`;
-      applyDress(id, !btn.dataset.outfit);
-    }));
-    stage.appendChild(wardrobeEl);
-  })();
-  const toggleWardrobe = () => {
-    if (wardrobeEl.hidden) openWardrobe();
-    else closeWardrobe();
-  };
-  const isMobileLike = () => innerWidth <= 600 || matchMedia("(pointer: coarse)").matches;
-  let wheelEl = null, wheelAt = 0, wheelTimer = 0, wheelAcc = 0, wheelLastX = 0, wheelDrag = 0, wheelUntil = 0;
-  const closeWheel = (mute) => {
-    clearTimeout(wheelTimer);
-    wheelTimer = 0;
-    if (wheelEl) {
-      wheelEl.remove();
-      wheelEl = null;
-      if (mute) {
-        toolsMuted = true;
-        toolsUntil = 0;
-      }
-    }
-  };
-  const drawWheel = () => {
-    if (!wheelEl) return;
-    const n = wheelEl.children.length;
-    [...wheelEl.children].forEach((b, i) => {
-      const d = ((i - wheelAt) % n + n + Math.floor(n / 2)) % n - Math.floor(n / 2);
-      const an = Math.abs(d);
-      b.style.transform = `translate(-50%,-50%) translateX(${d * 54}px) scale(${Math.max(0.6, 1 - 0.14 * an)})`;
-      b.style.opacity = String([1, 0.55, 0.3, 0.12][an] ?? 0);
-      b.style.zIndex = String(10 - an);
-      b.style.pointerEvents = an > 3 ? "none" : "";
-      b.classList.toggle("on", d === 0);
-    });
-  };
-  const placeWheel = () => {
-    if (!wheelEl) return;
-    const a = ctl.anchor(), w = wheelEl.offsetWidth, h = wheelEl.offsetHeight;
-    wheelEl.style.left = `${Math.max(8, Math.min(Math.round(a.x - w / 2), pageW() - w - 8))}px`;
-    wheelEl.style.top = `${Math.max(60, Math.round(a.y - h - 22))}px`;
-  };
-  const wearWheel = (look) => {
-    clearTimeout(wheelTimer);
-    wheelTimer = 0;
-    if (look === savedDress) return;
-    const [nextS, nextO] = look.split("-");
-    const [, curO] = savedDress.split("-");
-    applyDress(look, nextO === curO);
-  };
-  const spinTo = (i) => {
-    if (!wheelEl) return;
-    if (i !== wheelAt) {
-      wheelAt = i;
-      drawWheel();
-    }
-    wheelUntil = performance.now() + 8e3;
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {
-      const n = wheelEl ? wheelEl.children.length : 0;
-      const b = wheelEl && wheelEl.children[(wheelAt % n + n) % n];
-      if (b) wearWheel(b.dataset.look);
-    }, 300);
-  };
-  const openWheel = () => {
-    closeWheel();
-    if (wardrobeEl) {
-      wardrobeEl.hidden = true;
-      wardrobeEl.classList.remove("open");
-    }
-    wheelAcc = 0;
-    wheelDrag = 0;
-    const cur = savedDress;
-    wheelEl = document.createElement("div");
-    wheelEl.className = "k-wheel";
-    const items = [];
-    const thumb = (n) => new URL(`assets/whale/thumbs/${n}.png`, base).href;
-    W_OUTFITS.forEach((o) => W_SCHEMES.forEach((s) => items.push({
-      look: `${s.id}-${o.id}`,
-      label: s.label,
-      th: thumb(`${s.id}-${o.id}`)
-    })));
-    wheelEl.style.width = `${(2 * 3 + 1) * 54}px`;
-    items.forEach((it) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "k-wheel-item";
-      b.dataset.look = it.look;
-      b.title = `${it.label}·${W_OUTFITS.find((o) => it.look.endsWith("-" + o.id)).label}`;
-      b.innerHTML = `<img draggable="false" src="${it.th}" alt="${it.label}"><span>${it.label}</span>`;
-      wheelEl.appendChild(b);
-    });
-    stage.appendChild(wheelEl);
-    wheelAt = Math.max(0, items.findIndex((it) => it.look === cur));
-    drawWheel();
-    placeWheel();
-    wheelUntil = performance.now() + 8e3;
-    say(pick(["头顶这排都是我,挑一个吧~", "拨一拨这排形象,看中哪个点哪个~"]), { hold: 1600 });
-    wheelEl.addEventListener("pointerdown", (e) => {
-      wheelLastX = e.clientX;
-      wheelDrag = 0;
-      wheelEl.setPointerCapture(e.pointerId);
-    });
-    wheelEl.addEventListener("pointermove", (e) => {
-      if (!wheelEl.hasPointerCapture || !wheelEl.hasPointerCapture(e.pointerId)) return;
-      const dx = e.clientX - wheelLastX;
-      wheelLastX = e.clientX;
-      wheelDrag += Math.abs(dx);
-      wheelAcc += dx;
-      while (Math.abs(wheelAcc) >= 54) {
-        spinTo(wheelAt + (wheelAcc < 0 ? 1 : -1));
-        wheelAcc -= 54 * Math.sign(wheelAcc);
-      }
-    });
-    wheelEl.addEventListener("pointerup", (e) => {
-      if (wheelDrag >= 12) return;
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const b = el && el.closest && el.closest(".k-wheel-item");
-      if (!b || !wheelEl.contains(b)) return;
-      const n = wheelEl.children.length;
-      const cur2 = (wheelAt % n + n) % n;
-      const c = [...wheelEl.children].indexOf(b);
-      wheelAt += ((c - cur2) % n + n + Math.floor(n / 2)) % n - Math.floor(n / 2);
-      drawWheel();
-      wearWheel(b.dataset.look);
-    });
-  };
-  let toolsEl = null, toolsOn = false, toolsUntil = 0, toolsMuted = false, overTools = false;
-  const toolsAnim = { enter: 0, leave: 0 };
-  const showTools = (on) => {
-    if (on) {
-      if (toolsEl.classList.contains("leaving")) {
-        clearTimeout(toolsAnim.leave);
-        toolsEl.classList.remove("leaving");
-      }
-      if (toolsEl.classList.contains("on")) return;
-      toolsEl.classList.add("on", "entering");
-      clearTimeout(toolsAnim.enter);
-      toolsAnim.enter = setTimeout(() => toolsEl.classList.remove("entering"), 600);
-    } else {
-      if (!toolsEl.classList.contains("on") || toolsEl.classList.contains("leaving")) return;
-      clearTimeout(toolsAnim.enter);
-      toolsEl.classList.remove("entering");
-      toolsEl.classList.add("leaving");
-      toolsAnim.leave = setTimeout(() => toolsEl.classList.remove("on", "leaving"), 160);
-    }
-  };
-  const placeTools = () => {
-    const a = ctl.anchor(), w = toolsEl.offsetWidth, h = toolsEl.offsetHeight, b = bounds();
-    const top = Math.round(Math.max(80, Math.min((a.y + b.floorY) / 2 - h / 2, b.floorY - h - 10)));
-    const x = Math.round(ctl.pet.x);
-    const left = x + 58 + w <= b.W - 8 ? x + 58 : x - 58 - w;
-    toolsEl.style.left = `${Math.max(8, Math.min(left, b.W - w - 8))}px`;
-    toolsEl.style.top = `${top}px`;
-    toolsEl.style.setProperty("--k-dx", left > x ? "-16px" : "16px");
-  };
-  let toolsOnBuilt = false;
-  (function buildTools() {
-    const acts = cfg.tools === void 0 ? ["dress", "dance", "chat", "settings"] : String(cfg.tools).split(",").map((s) => s.trim()).filter(Boolean);
-    if (!acts.length) return;
-    const I = {
-      // 线性图标:T恤=换装,心电图=跳舞,气泡=聊天,滑杆=设置
-      dress: '<svg viewBox="0 0 20 20"><path d="M6.6 2.6 10 4.7l3.4-2.1 4 3.4-2.4 2.2V17H5V8.2L2.6 6z"/></svg>',
-      dance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>',
-      chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4.5 3.5v-3.5H6a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3z"/></svg>',
-      settings: '<svg viewBox="0 0 20 20"><path d="M3 6h14M3 10h14M3 14h14"/><circle class="knob" cx="7" cy="6" r="2"/><circle class="knob" cx="13" cy="10" r="2"/><circle class="knob" cx="6" cy="14" r="2"/></svg>'
-    };
-    const ACT_FN = {
-      dress: () => {
-        if (isMobileLike()) openWheel();
-        else toggleWardrobe();
-      },
-      dance: () => {
-        ctl.act("dance");
-        say(pick(["看我跳一个~", "啦啦啦~"]));
-      },
-      chat: () => {
-        if (typeEl && !typeEl.hidden) closeType();
-        else openChat();
-      },
-      settings: () => {
-        if (settingsEl && !settingsEl.hidden) closeSettings();
-        else openSettings();
-      }
-    };
-    const LABELS = { dress: "换装", dance: "跳个舞", chat: "聊聊天", settings: "设置" };
-    toolsEl = document.createElement("div");
-    toolsEl.className = "k-tools";
-    toolsEl.innerHTML = acts.map((act) => I[act] ? `<button type="button" class="k-btn" data-act="${act}" aria-label="${LABELS[act] || act}" title="${LABELS[act] || act}">${I[act]}</button>` : "").join("");
-    toolsEl.addEventListener("pointerenter", () => {
-      overTools = true;
-    });
-    toolsEl.addEventListener("pointerleave", () => {
-      overTools = false;
-    });
-    toolsEl.addEventListener("click", (e) => {
-      const btn = e.target.closest(".k-btn");
-      if (!btn) return;
-      const fn = ACT_FN[btn.dataset.act];
-      if (fn) fn();
-    });
-    [...toolsEl.children].forEach((b, i) => b.style.setProperty("--i", String(i)));
-    toolsEl.style.zIndex = String((cfg.z > 0 ? Math.floor(cfg.z) : 9999) + 2);
-    document.body.appendChild(toolsEl);
-    toolsOnBuilt = true;
-  })();
-  let lastTap = null, tapMark = null;
-  const cycleOutfit = () => {
-    const [sc, cur] = String(savedDress).split("-");
-    const next = OUTFITS[(OUTFITS.indexOf(cur) + 1) % OUTFITS.length] || "maid";
-    applyDress(`${sc}-${next}`, false);
-  };
   const pt = (e) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp });
-  let cursorSet = false, holding = false, swallowClick = false, lastPt = { x: 0, y: 0, t: 0 };
-  addEventListener("pointerdown", (e) => {
-    swallowClick = false;
-    if (e.target.closest && e.target.closest(".k-btn, .k-wardrobe, .k-wheel, .k-type, .k-settings, .k-said")) return;
-    const hit = !!ctl.pointerDown(pt(e));
-    if (!hit) {
-      if (wardrobeEl && !wardrobeEl.hidden) closeWardrobe();
-      if (wheelEl) closeWheel(false);
-      return;
-    }
+  let holding = false, swallowClick = false, lastPt = { x: 0, y: 0, t: 0 };
+  const claimDown = (p, e) => {
+    const hit = !!ctl.pointerDown(p);
+    if (!hit) return false;
     holding = true;
     tapMark = { t: e.timeStamp, x: e.clientX, y: e.clientY };
     if (e.pointerType !== "mouse") toolsUntil = performance.now() + 4e3;
     swallowClick = true;
     e.preventDefault();
     document.documentElement.classList.add(GRAB_CLASS);
-  }, true);
-  addEventListener("click", (e) => {
-    if (!swallowClick) return;
-    swallowClick = false;
-    e.preventDefault();
-    e.stopPropagation();
-  }, true);
-  addEventListener("pointermove", (e) => {
-    lastPt = pt(e);
-    const cur = ctl.pointerMove(lastPt);
-    if (cur) {
-      document.body.style.cursor = cur;
-      cursorSet = true;
-      toolsUntil = performance.now() + 800;
-    } else if (cursorSet) {
-      document.body.style.cursor = "";
-      cursorSet = false;
-    }
-  }, true);
+    return true;
+  };
+  const onMove = (p) => {
+    lastPt = p;
+    const cur = ctl.pointerMove(p);
+    if (cur) toolsUntil = performance.now() + 800;
+    return cur;
+  };
   const releaseAt = (p) => {
     const quick = !!(tapMark && p.t - tapMark.t < 400 && Math.hypot(p.x - tapMark.x, p.y - tapMark.y) < 14);
     tapMark = null;
@@ -3585,28 +4390,18 @@ async function init(cfg = {}) {
     holding = false;
     document.documentElement.classList.remove(GRAB_CLASS);
     ctl.pointerUp(p);
-    if (cursorSet) {
-      document.body.style.cursor = "";
-      cursorSet = false;
-    }
   };
-  document.addEventListener("touchmove", (e) => {
-    if (holding) e.preventDefault();
-  }, { passive: false });
-  document.addEventListener("contextmenu", (e) => {
-    if (holding) e.preventDefault();
-  });
-  addEventListener("pointerup", (e) => holding ? releaseAt(pt(e)) : ctl.pointerUp(pt(e)), true);
-  addEventListener("pointercancel", (e) => holding ? releaseAt(pt(e)) : ctl.pointerUp(pt(e)), true);
-  document.documentElement.addEventListener("pointerleave", () => {
-    ctl.pointerLeave();
-    if (holding) releaseAt(lastPt);
-  });
-  let last = 0, lastFrameAt = 0;
+  const closePanels = () => {
+    if (wardrobeEl && !wardrobeEl.hidden) closeWardrobe();
+    if (wheelEl) closeWheel(false);
+    if (typeEl && !typeEl.hidden) closeType();
+  };
+  const bubbleVisible = () => !bubbleEl.hidden;
+  const closeTypeFn = () => closeType();
+  let last = 0;
   const frame = (t) => {
     const dt = Math.min(0.05, (t - last) / 1e3 || 0);
     last = t;
-    lastFrameAt = t;
     ctl.step(dt);
     ctl.render();
     placeBubble();
@@ -3649,9 +4444,158 @@ async function init(cfg = {}) {
       }
     }, 200);
   }, true);
+  const inst = {
+    pet: petType,
+    label: def.label,
+    ctl,
+    stage,
+    say,
+    bubbleVisible,
+    closePanels,
+    closeType: closeTypeFn,
+    muteTools,
+    claimDown,
+    onMove,
+    release: releaseAt,
+    get holding() {
+      return holding;
+    },
+    takeSwallow() {
+      const s = swallowClick;
+      swallowClick = false;
+      return s;
+    },
+    onLeave() {
+      ctl.pointerLeave();
+      if (holding) releaseAt(lastPt);
+    },
+    engineUp(p) {
+      ctl.pointerUp(p);
+    }
+  };
+  instances.push(inst);
   applyAccent();
-  return ctl;
+  return inst;
 }
+var ptOf = (e) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+function installShared() {
+  if (sharedInstalled) return;
+  sharedInstalled = true;
+  addEventListener("pointerdown", (e) => {
+    if (e.target.closest && e.target.closest(".k-btn, .k-wardrobe, .k-wheel, .k-type, .k-settings, .k-said")) return;
+    const p = ptOf(e);
+    const inst = instances.find((i) => i.ctl.hitPet && i.ctl.hitPet(p));
+    if (!inst) {
+      instances.forEach((i) => i.closePanels());
+      return;
+    }
+    activeDown = inst;
+    inst.claimDown(p, e);
+  }, true);
+  addEventListener("click", (e) => {
+    if (!instances.some((i) => i.takeSwallow())) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  addEventListener("pointermove", (e) => {
+    const p = ptOf(e);
+    let cur = null;
+    for (const i of instances) {
+      const c = i.onMove(p);
+      if (c) cur = c;
+    }
+    if (cur) {
+      document.body.style.cursor = cur;
+      cursorSet = true;
+    } else if (cursorSet) {
+      document.body.style.cursor = "";
+      cursorSet = false;
+    }
+  }, true);
+  const finish = (e) => {
+    const p = ptOf(e);
+    if (activeDown && activeDown.holding) activeDown.release(p);
+    else instances.forEach((i) => i.engineUp(p));
+    if (!activeDown || !activeDown.holding) activeDown = null;
+  };
+  addEventListener("pointerup", finish, true);
+  addEventListener("pointercancel", finish, true);
+  document.addEventListener("touchmove", (e) => {
+    if (instances.some((i) => i.holding)) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("contextmenu", (e) => {
+    if (instances.some((i) => i.holding)) e.preventDefault();
+  });
+  document.documentElement.addEventListener("pointerleave", () => {
+    instances.forEach((i) => i.onLeave());
+    activeDown = null;
+  });
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      instances.forEach((i) => i.closePanels());
+      closeSettings();
+    }
+  });
+}
+var settingsEl = null;
+var openSettings = () => {
+};
+var closeSettings = () => {
+  if (settingsEl) {
+    settingsEl.hidden = true;
+    settingsEl.classList.remove("open");
+  }
+  instances.forEach((i) => i.muteTools());
+};
+(function buildSettings() {
+  settingsEl = document.createElement("div");
+  settingsEl.className = "k-settings";
+  settingsEl.hidden = true;
+  settingsEl.innerHTML = '<div class="ks-head">设置<button type="button" class="ks-close" aria-label="关闭">×</button></div><label class="ks-row"><span>提供商</span><select class="ks-provider">' + LLM_PROVIDERS.map((p) => `<option value="${p.id}">${p.label}</option>`).join("") + '</select></label><label class="ks-row"><span>API Key</span><input class="ks-key" type="password" autocomplete="off" placeholder="sk-…" /></label><label class="ks-row"><span>接口地址</span><input class="ks-url" type="text" autocomplete="off" placeholder="留空用默认地址" /></label><label class="ks-row"><span>模型</span><input class="ks-model" type="text" autocomplete="off" placeholder="留空用默认模型" /></label><p class="ks-cors" hidden>⚠ 智谱的服务器不允许浏览器直连（跨域限制）：在「接口地址」填一个你的中转地址即可（如 Cloudflare Worker 反代），或改用 DeepSeek 等支持直连的提供商。</p><p class="ks-note">Key 只保存在你这台设备的浏览器里(localStorage),直连你选的提供商,不会经过本站或组件作者的任何服务器。</p><button type="button" class="ks-save">保存</button>';
+  const append = () => {
+    if (!settingsEl.isConnected) document.body.appendChild(settingsEl);
+  };
+  const $ = (s) => settingsEl.querySelector(s);
+  const syncUrlHint = () => {
+    const p = LLM_PROVIDERS.find((x) => x.id === $(".ks-provider").value);
+    $(".ks-url").placeholder = p && p.url ? `默认 ${p.url}` : "https://…";
+    $(".ks-model").placeholder = p && p.model ? `默认 ${p.model}` : "模型名…";
+    const note = $(".ks-cors");
+    if (note) note.hidden = !(p && p.cors === false);
+  };
+  $(".ks-provider").addEventListener("change", syncUrlHint);
+  $(".ks-close").addEventListener("click", closeSettings);
+  $(".ks-save").addEventListener("click", () => {
+    const p = LLM_PROVIDERS.find((x) => x.id === $(".ks-provider").value) || LLM_PROVIDERS[0];
+    try {
+      localStorage.setItem(LLM_KEY, JSON.stringify({ provider: p.id, apiKey: $(".ks-key").value.trim(), baseUrl: $(".ks-url").value.trim(), model: $(".ks-model").value.trim() }));
+    } catch {
+    }
+    const save = $(".ks-save");
+    save.textContent = "已保存 ✓";
+    save.classList.add("done");
+    setTimeout(() => {
+      save.textContent = "保存";
+      save.classList.remove("done");
+    }, 1600);
+    if (instances[0]) instances[0].say(pick(["记住啦，谢谢投喂~", "好，钥匙收到啦~"]), { hold: 1800 });
+  });
+  openSettings = () => {
+    append();
+    const savedCfg = readCfg() || {};
+    $(".ks-provider").value = LLM_PROVIDERS.some((p) => p.id === savedCfg.provider) ? savedCfg.provider : "deepseek";
+    $(".ks-key").value = savedCfg.apiKey || "";
+    $(".ks-url").value = savedCfg.baseUrl || "";
+    $(".ks-model").value = savedCfg.model || "";
+    syncUrlHint();
+    settingsEl.hidden = false;
+    settingsEl.classList.add("open");
+    const r = settingsEl.getBoundingClientRect();
+    settingsEl.style.left = `${Math.max(10, Math.round((pageW() - r.width) / 2))}px`;
+    settingsEl.style.top = `${Math.max(70, Math.round((innerHeight - r.height) / 2))}px`;
+    settingsEl.style.zIndex = "10004";
+  };
+})();
 function idle(fn) {
   if ("requestIdleCallback" in window) requestIdleCallback(fn, { timeout: 3e3 });
   else setTimeout(fn, 1200);
@@ -3660,7 +4604,7 @@ var started = false;
 var go = () => {
   if (!started && !window.__kodaPetManual && !skip()) {
     started = true;
-    idle(() => init(window.__kodaPetCfg || {}));
+    idle(() => init(window.__kodaPetCfg || {}).catch((e) => console.warn("[大肥鱼] 启动失败:", e)));
   }
 };
 if (document.readyState === "complete") go();
@@ -3671,11 +4615,20 @@ else {
 window.KodaPet = {
   init,
   get ctl() {
-    return ctl;
+    const i = instances.find((x) => x.pet === "whale") || instances[0];
+    return i ? i.ctl : null;
   },
-  setOutfit(id) {
-    if (!ctl || !ctl.figure) return Promise.reject(new Error("not ready"));
-    return ctl.figure.setScheme(id);
+  get pets() {
+    return Object.fromEntries(instances.map((i) => [i.pet, i.ctl]));
+  },
+  setOutfit(id, pet) {
+    const i = pet ? instances.find((x) => x.pet === pet) : instances.find((x) => x.pet === "whale") || instances[0];
+    if (!i || !i.ctl.figure) return Promise.reject(new Error("not ready"));
+    return i.ctl.figure.setScheme(id);
+  },
+  say(text, pet) {
+    const i = pet ? instances.find((x) => x.pet === pet) : instances[0];
+    if (i) i.say(text, { hold: 2600 });
   }
 };
 export {

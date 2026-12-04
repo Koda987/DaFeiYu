@@ -1,17 +1,22 @@
-/*! Koda Pet v1.0.0 — 一行代码的网页桌面宠物(引擎 AGPL-3.0,魔改自 Coopanion)
+/*! 大肥鱼(DaFeiYu)v1.1.0 — 一行代码的网页桌面宠物,支持双宠同屏(引擎 AGPL-3.0,魔改自 Coopanion)
  *  用法:
- *    <script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"></script>
+ *    <script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/autoload.js"></script>
  *  可选属性:
- *    data-outfit="deepseek-maid"  初始装扮 <配色>-<服装>(maid / cape / crew;配色:
+ *    data-pets="whale"            出哪几只:whale(鲸鱼「大肥鱼」,默认)/ kitten(哈基米)/
+ *                 whale,kitten(两只同屏,问候与独白自动错峰)
+ *    data-outfit="deepseek-maid"  鲸鱼初始装扮 <配色>-<服装>(maid / cape / crew;配色:
  *                 deepseek chatgpt claude gemini harness kimi minimax qwen)
+ *    data-kitten-scheme="original" 哈基米初始配色(original deepseek gemini claude chatgpt;无服装轴)
  *    data-scale="1"               整体缩放旋钮
  *    data-z="9999"                舞台 z-index
  *    data-tools="dress,dance,chat,settings"  悬停按钮组(默认这四枚;空串=不显示按钮组)
- *    data-persona="./my-pet.md"   聊天人设(站长自己写的 .md,相对页面地址;不填用内置默认人设)
+ *    data-persona="./my-pet.md"   鲸鱼聊天人设(站长自己写的 .md;不填用内置默认人设)
+ *    data-persona-kitten="…"      哈基米聊天人设(不填用内置猫娘默认人设)
  *    data-lines="./my-lines.json" 独白台词(时段问候/空闲闲聊/摸头拖拽反应;不填用内置默认,
  *                                 格式见 docs/lines.example.json,数组会与内置合并)
  *    data-manual                  不自动启动,宿主自行调 window.KodaPet.init(cfg)
- *  授权与美术出处见包内 README.md(原设「溟月」@上善无形;贴图不在 AGPL 内,与各品牌无关联) */
+ *  授权与美术出处见包内 README.md(鲸鱼原设「溟月」@上善无形,哈基米原设 ZipZipPipe;
+ *  贴图均不在 AGPL 内,与各品牌无关联) */
 (function () {
   'use strict';
   var me = document.currentScript;
@@ -35,43 +40,43 @@
   var style = document.createElement('style');
   style.textContent = [
     /* ---- 舞台与粒子 ---- */
-    '#koda-pet-stage{position:fixed;top:0;left:0;z-index:9999;pointer-events:none;overflow:visible;' +
+    '[id^=koda-pet-stage]{position:fixed;top:0;left:0;z-index:9999;pointer-events:none;overflow:visible;' +
       'opacity:0;transition:opacity .18s ease-out;' +
       '--k-accent:#4d6bfe;--k-ink:#322f3d;--k-bg:#fff;--k-text:#1d1d1f;--k-text3:#86868b;' +
       '--k-hairline:#e8e8ed;--k-ghost:#f3f1fe;' +
       '--k-shadow:rgba(27,22,38,.12);--k-tear:#5aaef0;--k-heart:#f0567a;--k-dust:#a39db0;--k-eye:#4d6bfe}',
-    '#koda-pet-stage.on{opacity:1}',
-    '#koda-pet-stage .shadow{fill:#1d2340;opacity:.16}',
-    '#koda-pet-stage .p-heart{stroke:var(--k-heart);fill:#ffd0df}',
-    '#koda-pet-stage .p-dust{stroke:var(--k-dust)}',
-    '#koda-pet-stage .eye{stroke:var(--k-eye)}',
-    '#koda-pet-stage .tearf{fill:var(--k-tear)}',
-    '#koda-pet-stage svg.kit{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}',
+    '[id^=koda-pet-stage].on{opacity:1}',
+    '[id^=koda-pet-stage] .shadow{fill:#1d2340;opacity:.16}',
+    '[id^=koda-pet-stage] .p-heart{stroke:var(--k-heart);fill:#ffd0df}',
+    '[id^=koda-pet-stage] .p-dust{stroke:var(--k-dust)}',
+    '[id^=koda-pet-stage] .eye{stroke:var(--k-eye)}',
+    '[id^=koda-pet-stage] .tearf{fill:var(--k-tear)}',
+    '[id^=koda-pet-stage] svg.kit{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}',
     'html.koda-pet-grab,html.koda-pet-grab *{user-select:none!important;-webkit-user-select:none!important}',
     /* ---- 说话气泡(官网 pet-bubble 同款) ---- */
-    '#koda-pet-stage .k-bubble{position:absolute;z-index:2;width:max-content;min-width:46px;' +
+    '[id^=koda-pet-stage] .k-bubble{position:absolute;z-index:2;width:max-content;min-width:46px;' +
       'max-width:min(300px,calc(100vw - 20px));min-height:1.55em;padding:10px 14px;border-radius:18px;' +
       'background:var(--k-bg);border:2.5px solid var(--k-ink);box-shadow:0 8px 22px rgba(0,0,0,.16);' +
       'font:14.5px/1.55 system-ui,sans-serif;color:var(--k-text);pointer-events:none;' +
       'transform-origin:var(--tail,50%) calc(100% + 10px)}',
-    '#koda-pet-stage .k-bubble.pop{animation:kPopIn .26s cubic-bezier(.3,1.5,.5,1)}',
+    '[id^=koda-pet-stage] .k-bubble.pop{animation:kPopIn .26s cubic-bezier(.3,1.5,.5,1)}',
     '@keyframes kPopIn{from{transform:scale(.5);opacity:0}}',
-    '#koda-pet-stage .k-bubble.out{animation:kBubbleOut .22s ease both}',
+    '[id^=koda-pet-stage] .k-bubble.out{animation:kBubbleOut .22s ease both}',
     '@keyframes kBubbleOut{to{transform:translateY(4px) scale(.96);opacity:0}}',
-    '#koda-pet-stage .k-bubble::after{content:"";position:absolute;left:var(--tail,40px);bottom:-7px;' +
+    '[id^=koda-pet-stage] .k-bubble::after{content:"";position:absolute;left:var(--tail,40px);bottom:-7px;' +
       'width:12px;height:12px;background:var(--k-bg);border-right:2.5px solid var(--k-ink);' +
       'border-bottom:2.5px solid var(--k-ink);transform:rotate(45deg)}',
     /* ---- 「正在换衣服…」状态胶囊(官网 pet-dressing 同款) ---- */
-    '#koda-pet-stage .k-dressing{display:flex;align-items:center;gap:6px;max-width:min(220px,calc(100vw - 20px));' +
+    '[id^=koda-pet-stage] .k-dressing{display:flex;align-items:center;gap:6px;max-width:min(220px,calc(100vw - 20px));' +
       'min-width:0;min-height:0;padding:6px 10px;font-size:12.5px;line-height:1.4;user-select:none;transition:opacity .2s}',
-    '#koda-pet-stage .k-dressing[hidden]{display:none}',
-    '#koda-pet-stage .k-dressing .status-icon{display:flex;flex:none;color:color-mix(in srgb,var(--k-accent) 78%,var(--k-ink))}',
-    '#koda-pet-stage .k-dressing .status-icon svg{width:14px;height:14px;overflow:visible;display:block}' +
-      '#koda-pet-stage .k-dressing .status-icon svg *{transform-box:fill-box;transform-origin:center}',
-    '#koda-pet-stage .k-dressing .status-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '#koda-pet-stage .k-dressing.pop{animation:kStatusIn .24s cubic-bezier(.3,1.4,.5,1)}',
+    '[id^=koda-pet-stage] .k-dressing[hidden]{display:none}',
+    '[id^=koda-pet-stage] .k-dressing .status-icon{display:flex;flex:none;color:color-mix(in srgb,var(--k-accent) 78%,var(--k-ink))}',
+    '[id^=koda-pet-stage] .k-dressing .status-icon svg{width:14px;height:14px;overflow:visible;display:block}' +
+      '[id^=koda-pet-stage] .k-dressing .status-icon svg *{transform-box:fill-box;transform-origin:center}',
+    '[id^=koda-pet-stage] .k-dressing .status-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '[id^=koda-pet-stage] .k-dressing.pop{animation:kStatusIn .24s cubic-bezier(.3,1.4,.5,1)}',
     '@keyframes kStatusIn{from{transform:translateY(3px) scale(.92);opacity:0}}',
-    '#koda-pet-stage .k-dressing[data-kind="wait"] .status-icon svg{animation:kStatusWait 2.8s ease-in-out infinite}',
+    '[id^=koda-pet-stage] .k-dressing[data-kind="wait"] .status-icon svg{animation:kStatusWait 2.8s ease-in-out infinite}',
     '@keyframes kStatusWait{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(180deg)}}',
     /* ---- 悬停工具栏(官网 pet-tools/pt-btn 同款;组件 4 键竖着一列,不再是原站 6 键的两列三行) ---- */
     '.k-tools{position:fixed;display:grid;gap:8px;' +
@@ -90,38 +95,38 @@
     '.k-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;' +
       'stroke-linecap:round;stroke-linejoin:round;display:block}',
     /* ---- 衣柜面板(官网 pet-wardrobe 同款;配色=配色跟随宠物眼睛色,默认鲸鱼蓝 #4d6bfe) ---- */
-    '#koda-pet-stage .k-wardrobe{position:absolute;bottom:30px;z-index:5;width:min(92vw,300px);' +
+    '[id^=koda-pet-stage] .k-wardrobe{position:absolute;bottom:30px;z-index:5;width:min(92vw,300px);' +
       'padding:14px 16px 16px;background:rgba(251,251,251,.96);border:1px solid #e8e8ed;border-radius:16px;' +
       'box-shadow:0 18px 44px rgba(27,26,30,.16);transform:translateY(8px);opacity:0;' +
       'transition:opacity .22s ease,transform .25s cubic-bezier(.2,.8,.2,1);pointer-events:auto;' +
       'font-family:system-ui,sans-serif;color:#1d1d1f;--k-text3:#86868b;' +
       '--k-hairline:#e8e8ed;--k-ghost:#f3f1fe;--k-ink:#322f3d;--k-bg:#fff;--k-accent:#4d6bfe;--k-accent2:#1a4fa0}',
-    '#koda-pet-stage .k-wardrobe.open{opacity:1;transform:translateY(0)}',
-    '#koda-pet-stage .k-wardrobe[hidden]{display:none}',
-    '#koda-pet-stage .kw-head{display:flex;align-items:center;justify-content:space-between;' +
+    '[id^=koda-pet-stage] .k-wardrobe.open{opacity:1;transform:translateY(0)}',
+    '[id^=koda-pet-stage] .k-wardrobe[hidden]{display:none}',
+    '[id^=koda-pet-stage] .kw-head{display:flex;align-items:center;justify-content:space-between;' +
       'font-weight:600;font-size:14px}',
-    '#koda-pet-stage .kw-close{border:0;background:none;font-size:18px;color:var(--k-text3);cursor:pointer;padding:0 2px}',
-    '#koda-pet-stage .kw-sec{font-weight:600;font-size:10px;line-height:1;letter-spacing:.18em;' +
+    '[id^=koda-pet-stage] .kw-close{border:0;background:none;font-size:18px;color:var(--k-text3);cursor:pointer;padding:0 2px}',
+    '[id^=koda-pet-stage] .kw-sec{font-weight:600;font-size:10px;line-height:1;letter-spacing:.18em;' +
       'color:var(--k-text3);margin:10px 0 8px}',
-    '#koda-pet-stage .kw-row{display:flex;flex-wrap:wrap;gap:6px}',
-    '#koda-pet-stage .kw-row button{padding:6px 10px;border-radius:10px;border:1px solid var(--k-hairline);' +
+    '[id^=koda-pet-stage] .kw-row{display:flex;flex-wrap:wrap;gap:6px}',
+    '[id^=koda-pet-stage] .kw-row button{padding:6px 10px;border-radius:10px;border:1px solid var(--k-hairline);' +
       'background:var(--k-bg);font-size:12px;cursor:pointer;color:var(--k-text);transition:transform .15s,color .15s,border-color .15s}',
-    '#koda-pet-stage .kw-row button:hover{transform:translateY(-1px);border-color:var(--k-accent2,#1a4fa0);color:#1d1d1f}',
-    '#koda-pet-stage .kw-row button.on{border-color:var(--k-accent2,#1a4fa0);color:var(--k-accent2,#1a4fa0);background:var(--k-ghost)}',
-    '#koda-pet-stage .kw-row.kw-schemes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}',
-    '#koda-pet-stage .kw-row.kw-outfits{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}',
-    '#koda-pet-stage .kw-card{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px!important}',
-    '#koda-pet-stage .kw-card img{width:52px;height:52px;border-radius:10px;display:block;background:#f4f2ee}',
-    '#koda-pet-stage .kw-card span{font-size:10px;line-height:1.25;text-align:center}',
-    '#koda-pet-stage .kw-card.on img{box-shadow:0 0 0 2px var(--k-accent2,#1a4fa0),0 4px 12px rgba(27,26,30,.14)}',
+    '[id^=koda-pet-stage] .kw-row button:hover{transform:translateY(-1px);border-color:var(--k-accent2,#1a4fa0);color:#1d1d1f}',
+    '[id^=koda-pet-stage] .kw-row button.on{border-color:var(--k-accent2,#1a4fa0);color:var(--k-accent2,#1a4fa0);background:var(--k-ghost)}',
+    '[id^=koda-pet-stage] .kw-row.kw-schemes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}',
+    '[id^=koda-pet-stage] .kw-row.kw-outfits{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}',
+    '[id^=koda-pet-stage] .kw-card{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px!important}',
+    '[id^=koda-pet-stage] .kw-card img{width:52px;height:52px;border-radius:10px;display:block;background:#f4f2ee}',
+    '[id^=koda-pet-stage] .kw-card span{font-size:10px;line-height:1.25;text-align:center}',
+    '[id^=koda-pet-stage] .kw-card.on img{box-shadow:0 0 0 2px var(--k-accent2,#1a4fa0),0 4px 12px rgba(27,26,30,.14)}',
     /* ---- 手机换装轮盘(官网 pet-wheel 同款) ---- */
-    '#koda-pet-stage .k-wheel{position:absolute;z-index:6;height:66px;display:flex;align-items:center;' +
+    '[id^=koda-pet-stage] .k-wheel{position:absolute;z-index:6;height:66px;display:flex;align-items:center;' +
       'justify-content:center;pointer-events:auto;touch-action:none}',
-    '#koda-pet-stage .k-wheel-item{position:absolute;left:50%;top:50%;width:48px;height:48px;border-radius:50%;' +
+    '[id^=koda-pet-stage] .k-wheel-item{position:absolute;left:50%;top:50%;width:48px;height:48px;border-radius:50%;' +
       'border:2px solid #322f3d;background:#fff;box-shadow:0 6px 16px rgba(0,0,0,.14);padding:0;cursor:pointer;' +
       'overflow:hidden;transition:transform .16s ease,opacity .16s ease}',
-    '#koda-pet-stage .k-wheel-item img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}',
-    '#koda-pet-stage .k-wheel-item span{position:absolute;left:0;right:0;bottom:0;font:600 9px/1.4 system-ui,sans-serif;' +
+    '[id^=koda-pet-stage] .k-wheel-item img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}',
+    '[id^=koda-pet-stage] .k-wheel-item span{position:absolute;left:0;right:0;bottom:0;font:600 9px/1.4 system-ui,sans-serif;' +
       'color:#fff;background:rgba(27,26,30,.55);pointer-events:none}',
     /* ---- 打字气泡(官网 pet-type 同款) ---- */
     '.k-type{position:fixed;z-index:9500;background:rgba(255,255,255,.98);border:1px solid rgba(27,26,30,.12);--k-accent2:#1a4fa0;' +
@@ -168,16 +173,19 @@
   if (d.manual) window.__kodaPetManual = true;   // 不自动启动,宿主自己调 window.KodaPet.init()
   window.__kodaPetCfg = {
     base: base,
+    pets: d.pets ? d.pets.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : undefined,
     outfit: d.outfit,
+    kittenScheme: d.kittenScheme,
     scale: d.scale ? parseFloat(d.scale) : undefined,
     z: d.z ? parseInt(d.z, 10) : undefined,
     tools: d.tools,
     persona: d.persona,
+    personaKitten: d.personaKitten,
     lines: d.lines,
   };
 
   console.log(
-    '%c Koda Pet %c小鲸鱼 · 引擎魔改自 Coopanion(AGPL-3.0)· 原设「溟月」@上善无形 · 与 DeepSeek 等各品牌无关联 · npm: koda-pet',
+    '%c 大肥鱼 %c鲸鱼女仆「大肥鱼」+ 哈基米 · 引擎魔改自 Coopanion(AGPL-3.0)· 原设「溟月」@上善无形 / ZipZipPipe · 贴图不在 AGPL 内,与各品牌无关联 · github.com/Koda987/DaFeiYu',
     'padding:4px 8px;background:var(--k-accent2,#1a4fa0);color:#fff;border-radius:4px;font-weight:bold', 'color:#888',
   );
 
