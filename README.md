@@ -4,19 +4,21 @@
 
 ## 接入
 
-不用 npm,直接引用本仓库(jsDelivr 自动镜像 GitHub 文件):
+不用 npm,直接引用本仓库(jsDelivr 自动镜像 GitHub 文件;推荐固定到 tag,内容不可变、缓存即时):
 
 ```html
-<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/autoload.js"></script>
+<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@v1.1.1/dist/autoload.js"></script>
 ```
 
-发布到 npm 后,也可以用 npm 路径(两者效果相同):
+追新可改用分支引用 `@main`(更新即时,但 jsDelivr 对分支内容有最长 12 小时缓存)。发布到 npm 后,也可以用 npm 路径(两者效果相同):
 
 ```html
 <script src="https://fastly.jsdelivr.net/npm/koda-pet@1/dist/autoload.js"></script>
 ```
 
 放 `</body>` 前即可。就这样——舞台 DOM、样式、引擎、贴图全部自动按需加载,初始只拉取当前装扮约 2MB 贴图。
+
+> 体积说明:仓库快照约 39MB(双宠全套贴图),在 jsDelivr `/gh/` 的 50MB 快照上限之内;页面实际按需加载,首访只拉当前装扮。
 
 ### 可选配置(同名 `data-*` 属性)
 
@@ -35,11 +37,11 @@
 示例:
 
 ```html
-<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/autoload.js"
-        data-outfit="claude-cape" data-persona="./my-pet.md"></script>
+<script src="https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@v1.1.1/dist/autoload.js"
+        data-pets="whale,kitten" data-outfit="claude-cape" data-persona="./my-pet.md"></script>
 ```
 
-> 缓存提示:`@main` 这类分支引用,jsDelivr 有最长 12 小时缓存。更新代码后想立刻生效,打一个 git tag(如 `v1.0.0`)并把地址改成 `@v1.0.0`;npm 路径同理(`@1` → 确切版本号)。
+> 缓存提示:`@main` 这类分支引用,jsDelivr 有最长 12 小时缓存,且每次都受 50MB 快照上限约束;固定 tag(`@v1.1.1`)则内容不可变、发布即时。发新版流程:改代码 → `npm run build` → commit → 打 tag 推送。
 
 ### 交互
 
@@ -90,7 +92,7 @@
 ```html
 <script src="…/dist/autoload.js"></script>
 <script>
-  window.KodaPet.init({ base: 'https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@main/dist/', outfit: 'kimi-maid', scale: 1.2 });
+  window.KodaPet.init({ base: 'https://fastly.jsdelivr.net/gh/Koda987/DaFeiYu@v1.1.1/dist/', outfit: 'kimi-maid', scale: 1.2 });
 </script>
 ```
 
